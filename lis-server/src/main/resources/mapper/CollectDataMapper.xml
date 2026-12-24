@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.CollectDataMapper">
+
+    <sql id="collectDataColumns">
+        z.cjid AS cjid,
+        m.id AS detailId,
+        z.sb_djid AS instrumentId,
+        COALESCE(s.sbmc, CONCAT('仪器#', z.sb_djid)) AS instrumentName,
+        COALESCE(NULLIF(z.sample_no, ''), CAST(z.syh AS CHAR)) AS sampleNo,
+        z.brxm AS patientName,
+        m.xmid AS itemId,
+        COALESCE(NULLIF(jf.xmdm, ''), NULLIF(m.raw_channel_code, ''), CAST(m.xmid AS CHAR)) AS channelValue,
+        COALESCE(NULLIF(jf.xmzwmc, ''), NULLIF(m.raw_channel_name, ''), '') AS channelName,
+        COALESCE(m.jyjg, '') AS resultValue,
+        COALESCE(m.mgd, '') AS mgd,
+        COALESCE(m.od, '') AS od,
+        COALESCE(m.cut_off, '') AS cutOff,
+        z.cjrq AS collectTime,
+        COALESCE(z.zkbz, 0) AS qcFlag,
+        COALESCE(s.gzzdm, '') AS groupCode,
+        COALESCE(g.gzmc, '') AS groupName,
+        COALESCE(NULLIF(s.yqdzbm, ''), NULLIF(s.cjcx, ''), '采集程序') AS collectorName
+    </sql>
+
+    <sql id="collectDataJoins">
+        FROM sys_cjysz_zb z
+        JOIN sys_cjysz_mx m ON m.cjid = z.cjid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = z.sb_djid
+        LEFT JOIN sys_gzzd g ON g.gzdm COLLATE utf8mb4_general_ci = s.gzzdm COLLATE utf8mb4_general_ci
+        LEFT JOIN sys_jyxm_full jf ON jf.xmid = m.xmid
+    </sql>
+
+    <sql id="collectDataFilters">
+        <if test="instrumentId != null">
+            AND z.sb_djid = #{instrumentId}
+        </if>
+        <if test="groupId != null and groupId != ''">
+            AND s.gzzdm = #{groupId}
+        </if>
+        <if test="collectDate != null and collectDate != ''">
+            AND DATE(z.cjrq) = #{collectDate}
+        </if>
+        <if test="sampleNo != null and sampleNo != ''">
+            AND (
+                z.sample_no LIKE CONCAT('%', #{sampleNo}, '%')
+                OR CAST(z.syh AS CHAR) LIKE CONCAT('%', #{sampleNo}, '%')
+            )
+        </if>
+        <if test="channelValue != null and channelValue != ''">
+            AND (
+                jf.xmdm LIKE CONCAT('%', #{channelValue}, '%')
+                OR jf.xmzwmc LIKE CONCAT('%', #{channelValue}, '%')
+                OR CAST(m.xmid AS CHAR) LIKE CONCAT('%', #{channelValue}, '%')
+            )
+        </if>
+    </sql>
+
+    <select id="selectGroups" resultType="java.util.Map">
+        SELECT gzdm AS groupId, gzmc AS groupName
+        FROM sys_gzzd
+        WHERE sybz = 1
+        ORDER BY xh, gzdm
+    </select>
+
+    <select id="selectInstruments" resultType="java.util.Map">
+        SELECT s.sb_djid AS instrumentId,
+               s.sbmc AS instrumentName,
+               COALESCE(s.gzzdm, '') AS groupId,
+               COALESCE(g.gzmc, '') AS groupName
+        FROM sys_sbdjb s
+        LEFT JOIN sys_gzzd g ON g.gzdm COLLATE utf8mb4_general_ci = s.gzzdm COLLATE utf8mb4_general_ci
+        WHERE COALESCE(s.tybz, 0) = 0
+        ORDER BY g.xh, s.sbmc, s.sb_djid
+    </select>
+
+    <select id="selectCollectDataList" resultType="java.util.Map">
+        SELECT
+        <include refid="collectDataColumns"/>
+        <include refid="collectDataJoins"/>
+        WHERE 1 = 1
+        <include refid="collectDataFilters"/>
+        ORDER BY z.cjrq DESC, z.cjid DESC, m.id ASC
+        LIMIT #{pageSize} OFFSET #{offset}
+    </select>
+
+    <select id="countCollectData" resultType="java.lang.Integer">
+        SELECT COUNT(*)
+        <include refid="collectDataJoins"/>
+        WHERE 1 = 1
+        <include refid="collectDataFilters"/>
+    </select>
+
+    <select id="selectCollectDataDetail" resultType="java.util.Map">
+        SELECT
+        <include refid="collectDataColumns"/>
+        <include refid="collectDataJoins"/>
+        WHERE m.id = #{detailId}
+        LIMIT 1
+    </select>
+
+    <select id="selectChannelsByCjid" resultType="java.util.Map">
+        SELECT m.id AS detailId,
+               m.xmid AS itemId,
+               COALESCE(NULLIF(jf.xmdm, ''), NULLIF(m.raw_channel_code, ''), CAST(m.xmid AS CHAR)) AS channelValue,
+               COALESCE(NULLIF(jf.xmzwmc, ''), NULLIF(m.raw_channel_name, ''), '') AS channelName,
+               COALESCE(m.jyjg, '') AS resultValue,
+               COALESCE(m.mgd, '') AS mgd,
+               COALESCE(m.od, '') AS od,
+               COALESCE(m.cut_off, '') AS cutOff
+        FROM sys_cjysz_mx m
+        LEFT JOIN sys_jyxm_full jf ON jf.xmid = m.xmid
+        WHERE m.cjid = #{cjid}
+        ORDER BY m.id
+    </select>
+
+    <select id="selectImagesByCjid" resultType="java.util.Map">
+        SELECT id,
+               event_id AS eventId,
+               channel_code AS channelCode,
+               channel_name AS channelName,
+               image_type AS imageType,
+               format,
+               content_type AS contentType,
+               image_size AS imageSize,
+               created_at AS createdAt
+        FROM sys_cj_image
+        WHERE cjid = #{cjid}
+        ORDER BY id
+    </select>
+
+</mapper>

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.SysZkpdMapper">
+
+    <select id="searchProducts" resultType="map">
+        SELECT z.zkpid,
+               COALESCE(NULLIF(z.zkpmc, ''), z.zwmc, '') AS zkpmc,
+               COALESCE(NULLIF(z.zwmc, ''), z.zkpmc, '') AS zwmc,
+               z.pym, z.zkplx, z.xmdm, z.xmzwmc, z.bjzl, z.bjzh, z.sccj, z.sxrq,
+               z.zxbz, z.sybz, z.sb_djid, s.sbmc, z.ywmc, z.zkpsm, z.ph, z.syrq, z.sjid,
+               z.gztid, g.gztmc, z.qyrq, z.sp, z.gysmc, z.zbbh, z.jyff,
+               z.zkplcs, z.xczksj, z.zkplts, z.tybz, z.zkcxsj,
+               r.sjmc, r.ph AS sjph, r.qyrq AS sjqyrq, r.sxrq AS sjsxrq, r.sccj AS sjcj
+        FROM sys_zkpd z
+        LEFT JOIN qc_reagent r ON z.sjid = r.sjid
+        LEFT JOIN sys_sbdjb s ON z.sb_djid = s.sb_djid
+        LEFT JOIN zk_gzt g ON z.gztid = g.gztid
+        WHERE 1=1
+        <if test="sbDjid != null">AND z.sb_djid = #{sbDjid}</if>
+        <if test="keyword != null and keyword != ''">
+            AND (z.zkpmc LIKE CONCAT('%',#{keyword},'%')
+                 OR z.zwmc LIKE CONCAT('%',#{keyword},'%')
+                 OR z.zbbh LIKE CONCAT('%',#{keyword},'%')
+                 OR z.gysmc LIKE CONCAT('%',#{keyword},'%')
+                 OR z.jyff LIKE CONCAT('%',#{keyword},'%')
+                 OR s.sbmc LIKE CONCAT('%',#{keyword},'%')
+                 OR g.gztmc LIKE CONCAT('%',#{keyword},'%')
+                 OR r.sjmc LIKE CONCAT('%',#{keyword},'%')
+                 OR r.ph LIKE CONCAT('%',#{keyword},'%'))
+        </if>
+        ORDER BY z.zkpid DESC
+    </select>
+
+    <select id="findProductById" resultType="map">
+        SELECT z.zkpid,
+               COALESCE(NULLIF(z.zkpmc, ''), z.zwmc, '') AS zkpmc,
+               COALESCE(NULLIF(z.zwmc, ''), z.zkpmc, '') AS zwmc,
+               z.pym, z.zkplx, z.xmdm, z.xmzwmc, z.bjzl, z.bjzh, z.sccj, z.sxrq,
+               z.zxbz, z.sybz, z.sb_djid, s.sbmc, z.ywmc, z.zkpsm, z.ph, z.syrq, z.sjid,
+               z.gztid, g.gztmc, z.qyrq, z.sp, z.gysmc, z.zbbh, z.jyff,
+               z.zkplcs, z.xczksj, z.zkplts, z.tybz, z.zkcxsj,
+               r.sjmc, r.ph AS sjph, r.qyrq AS sjqyrq, r.sxrq AS sjsxrq, r.sccj AS sjcj
+        FROM sys_zkpd z
+        LEFT JOIN qc_reagent r ON z.sjid = r.sjid
+        LEFT JOIN sys_sbdjb s ON z.sb_djid = s.sb_djid
+        LEFT JOIN zk_gzt g ON z.gztid = g.gztid
+        WHERE z.zkpid = #{zkpid}
+    </select>
+
+    <insert id="insertProduct">
+        INSERT INTO sys_zkpd (
+            sb_djid, sjid, gztid, zkpmc, zwmc, ywmc, zkpsm, ph, sccj,
+            qyrq, sxrq, sp, gysmc, zbbh, jyff, zkplcs, xczksj, zkplts, tybz, zkcxsj,
+            sybz, syrq
+        )
+        VALUES (
+            #{sbDjid}, #{sjid}, #{gztid}, #{zwmc}, #{zwmc}, #{ywmc}, #{zkpsm}, #{ph}, #{sccj},
+            #{qyrq}, #{sxrq}, #{sp}, #{gysmc}, #{zbbh}, #{jyff}, #{zkplcs}, #{xczksj}, #{zkplts}, #{tybz}, #{zkcxsj},
+            #{sybz}, NOW()
+        )
+    </insert>
+
+    <update id="updateProduct">
+        UPDATE sys_zkpd
+        SET sb_djid=#{sbDjid}, sjid=#{sjid}, gztid=#{gztid},
+            zkpmc=#{zwmc}, zwmc=#{zwmc}, ywmc=#{ywmc}, zkpsm=#{zkpsm}, ph=#{ph}, sccj=#{sccj},
+            qyrq=#{qyrq}, sxrq=#{sxrq}, sp=#{sp}, gysmc=#{gysmc}, zbbh=#{zbbh}, jyff=#{jyff},
+            zkplcs=#{zkplcs}, xczksj=#{xczksj}, zkplts=#{zkplts}, tybz=#{tybz}, zkcxsj=#{zkcxsj},
+            sybz=#{sybz}
+        WHERE zkpid=#{zkpid}
+    </update>
+
+    <delete id="deleteProduct">
+        DELETE FROM sys_zkpd WHERE zkpid = #{zkpid}
+    </delete>
+
+</mapper>

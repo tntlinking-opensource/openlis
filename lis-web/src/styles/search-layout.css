@@ -1,0 +1,115 @@
+.lis-search-panel {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #dbe4ee;
+}
+
+.lis-search-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lis-search-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.lis-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 180px;
+  min-width: 160px;
+  margin: 0;
+}
+
+.lis-search-field.lis-search-date {
+  flex: 1.5 1 280px;
+  min-width: 260px;
+}
+
+.lis-search-field > label,
+.el-form-item.lis-search-field .el-form-item__label {
+  flex: 0 0 auto;
+  padding-right: 0;
+  color: #506176;
+  font-size: 12px;
+  line-height: 32px;
+  white-space: nowrap;
+}
+
+.lis-search-field > .el-input,
+.lis-search-field > .el-select,
+.lis-search-field > .el-date-editor {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.el-form-item.lis-search-field .el-form-item__content {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 0 !important;
+}
+
+.el-form-item.lis-search-field .el-form-item__content > .el-input,
+.el-form-item.lis-search-field .el-form-item__content > .el-select,
+.el-form-item.lis-search-field .el-form-item__content > .el-date-editor {
+  width: 100%;
+}
+
+.lis-search-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.lis-search-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.lis-search-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+@media (max-width: 1100px) {
+  .lis-search-field,
+  .lis-search-field.lis-search-date {
+    flex-basis: calc(50% - 5px);
+    min-width: min(240px, 100%);
+  }
+
+  .lis-search-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .lis-search-field,
+  .lis-search-field.lis-search-date {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .lis-search-field > label,
+  .el-form-item.lis-search-field .el-form-item__label {
+    width: 88px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.SysCjdzbMapper">
+
+    <select id="findItemsByInstrument" resultType="map">
+        SELECT dzb.sb_djid, dzb.xmid, COALESCE(dzb.xmdm, '') as xmdm,
+               COALESCE(NULLIF(dzb.jstdz, ''), dzb.xmdm, '') as jstdz,
+               COALESCE(NULLIF(dzb.xdtd, ''), dzb.xmdm, '') as xdtd,
+               dzb.xs, dzb.dyxh, dzb.yqxmdw, dzb.xmjc, dzb.zybz,
+               jf.xmzwmc, jf.xmdw, jf.pym, jf.xmjd, jf.jsbz
+        FROM sys_cjdzb dzb
+        LEFT JOIN sys_jyxm_full jf ON dzb.xmid = jf.xmid
+        WHERE dzb.sb_djid = #{sbDjid}
+        ORDER BY dzb.dyxh
+    </select>
+
+    <select id="findInstrumentsByItem" resultType="map">
+        SELECT dzb.sb_djid, dzb.xmid, COALESCE(dzb.xmdm, '') as xmdm,
+               COALESCE(NULLIF(dzb.jstdz, ''), dzb.xmdm, '') as jstdz,
+               COALESCE(NULLIF(dzb.xdtd, ''), dzb.xmdm, '') as xdtd,
+               dzb.xs, dzb.dyxh, dzb.zybz,
+               sb.sbmc, sb.sbbm, sb.pym
+        FROM sys_cjdzb dzb
+        LEFT JOIN sys_sbdjb sb ON dzb.sb_djid = sb.sb_djid
+        WHERE dzb.xmid = #{xmid}
+        ORDER BY dzb.dyxh
+    </select>
+
+    <select id="existsBySbDjidAndXmid" resultType="map">
+        SELECT sb_djid FROM sys_cjdzb WHERE sb_djid = #{sbDjid} AND xmid = #{xmid}
+    </select>
+
+    <insert id="insertCoeff">
+        INSERT INTO sys_cjdzb (sb_djid, xmid, xmdm, jstdz, xdtd, xs, dyxh)
+        VALUES (
+            #{sbDjid},
+            #{xmid},
+            COALESCE(NULLIF(#{xmdm}, ''), (SELECT jf.xmdm FROM sys_jyxm_full jf WHERE jf.xmid = #{xmid} LIMIT 1), CAST(#{xmid} AS CHAR)),
+            COALESCE(NULLIF(#{xmdm}, ''), (SELECT jf.xmdm FROM sys_jyxm_full jf WHERE jf.xmid = #{xmid} LIMIT 1), CAST(#{xmid} AS CHAR)),
+            COALESCE(NULLIF(#{xmdm}, ''), (SELECT jf.xmdm FROM sys_jyxm_full jf WHERE jf.xmid = #{xmid} LIMIT 1), CAST(#{xmid} AS CHAR)),
+            COALESCE(#{xs}, 1.00),
+            COALESCE(#{dyxh}, 0)
+        )
+    </insert>
+
+    <update id="updateCoeff">
+        UPDATE sys_cjdzb SET xs = #{xs} WHERE sb_djid = #{sbDjid} AND xmid = #{xmid}
+    </update>
+
+    <update id="updateInstItem">
+        UPDATE sys_cjdzb
+        SET xmdm = #{xmbm},
+            jstdz = #{jstdz},
+            xdtd = #{xdtd},
+            xs = #{xs},
+            yqxmdw = #{yqxmdw},
+            xmjc = #{xmjc},
+            zybz = COALESCE(#{zybz}, zybz)
+        WHERE sb_djid = #{sbDjid} AND xmid = #{xmid}
+    </update>
+
+    <update id="updateInstItemSettings">
+        UPDATE sys_cjdzb
+        SET xs = COALESCE(#{xs}, xs),
+            yqxmdw = #{yqxmdw},
+            xmjc = #{xmjc},
+            zybz = COALESCE(#{zybz}, zybz)
+        WHERE sb_djid = #{sbDjid} AND xmid = #{xmid}
+    </update>
+
+    <delete id="deleteByInstrumentAndItem">
+        DELETE FROM sys_cjdzb WHERE sb_djid = #{sbDjid} AND xmid = #{xmid}
+    </delete>
+
+    <select id="getMaxDyxhBySbDjid" resultType="java.lang.Integer">
+        SELECT MAX(dyxh) FROM sys_cjdzb WHERE sb_djid = #{sbDjid}
+    </select>
+
+    <insert id="backfillItemsFromAssignedCombos">
+        INSERT INTO sys_cjdzb (sb_djid, xmid, xmdm, jstdz, xdtd, xs, dyxh, zybz)
+        SELECT y.sb_djid,
+               mx.xmid,
+               COALESCE(MIN(NULLIF(mx.xmdm, '')), MIN(jf.xmdm), CAST(mx.xmid AS CHAR)),
+               COALESCE(MIN(NULLIF(mx.xmdm, '')), MIN(jf.xmdm), CAST(mx.xmid AS CHAR)),
+               COALESCE(MIN(NULLIF(mx.xmdm, '')), MIN(jf.xmdm), CAST(mx.xmid AS CHAR)),
+               1.00,
+               COALESCE(MIN(mx.xh), 0),
+               0
+        FROM bgxt_yqxmzh y
+        JOIN bgxt_xmzh_mx mx ON mx.zhid = y.zhid
+        LEFT JOIN sys_jyxm_full jf ON jf.xmid = mx.xmid
+        WHERE y.sb_djid IS NOT NULL
+          AND mx.xmid IS NOT NULL
+          AND mx.xmid &gt; 0
+        <if test="sbDjid != null">
+          AND y.sb_djid = #{sbDjid}
+        </if>
+          AND NOT EXISTS (
+              SELECT 1
+              FROM sys_cjdzb d
+              WHERE d.sb_djid = y.sb_djid
+                AND d.xmid = mx.xmid
+          )
+        GROUP BY y.sb_djid, mx.xmid
+    </insert>
+
+    <delete id="removeComboItemFromAssignedInstruments">
+        DELETE d
+        FROM sys_cjdzb d
+        JOIN bgxt_yqxmzh y ON y.sb_djid = d.sb_djid AND y.zhid = #{zhid}
+        WHERE d.xmid = #{xmid}
+          AND NOT EXISTS (
+              SELECT 1
+              FROM bgxt_yqxmzh other_y
+              JOIN bgxt_xmzh_mx other_mx ON other_mx.zhid = other_y.zhid
+              WHERE other_y.sb_djid = y.sb_djid
+                AND other_y.zhid &lt;&gt; #{zhid}
+                AND other_mx.xmid = d.xmid
+          )
+    </delete>
+
+    <delete id="removeComboItemsFromInstrument">
+        DELETE d
+        FROM sys_cjdzb d
+        WHERE d.sb_djid = #{sbDjid}
+          AND EXISTS (
+              SELECT 1
+              FROM bgxt_xmzh_mx current_mx
+              WHERE current_mx.zhid = #{zhid}
+                AND current_mx.xmid = d.xmid
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM bgxt_yqxmzh other_y
+              JOIN bgxt_xmzh_mx other_mx ON other_mx.zhid = other_y.zhid
+              WHERE other_y.sb_djid = d.sb_djid
+                AND other_y.zhid &lt;&gt; #{zhid}
+                AND other_mx.xmid = d.xmid
+          )
+    </delete>
+
+    <select id="findCoefficientsByInstrument" resultType="map">
+        SELECT dzb.sb_djid, dzb.xmid, COALESCE(dzb.xmdm, '') as xmdm,
+               COALESCE(NULLIF(dzb.jstdz, ''), dzb.xmdm, '') as jstdz,
+               COALESCE(NULLIF(dzb.xdtd, ''), dzb.xmdm, '') as xdtd,
+               COALESCE(dzb.xs, 1.00) as xs, dzb.dyxh, dzb.yqxmdw, dzb.xmjc, dzb.zybz,
+               jf.xmzwmc, jf.xmdw, jf.pym, jf.xmjd, jf.jsbz
+        FROM sys_cjdzb dzb
+        LEFT JOIN sys_jyxm_full jf ON dzb.xmid = jf.xmid
+        WHERE dzb.sb_djid = #{sbDjid}
+        ORDER BY dzb.dyxh
+    </select>
+
+    <insert id="batchUpsertCoefficients">
+        INSERT INTO sys_cjdzb (sb_djid, xmid, xmdm, jstdz, xdtd, xs, dyxh)
+        VALUES
+        <foreach collection="items" item="item" separator=",">
+            (#{sbDjid}, #{item.xmid}, #{item.xmdm}, #{item.jstdz}, #{item.xdtd}, #{item.xs}, 0)
+        </foreach>
+        ON DUPLICATE KEY UPDATE
+            xmdm = COALESCE(VALUES(xmdm), xmdm),
+            jstdz = COALESCE(NULLIF(VALUES(jstdz), ''), jstdz, VALUES(xmdm)),
+            xdtd = COALESCE(NULLIF(VALUES(xdtd), ''), xdtd, VALUES(xmdm)),
+            xs = VALUES(xs)
+    </insert>
+
+</mapper>

@@ -1,0 +1,854 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.BgxtInpatientApplicationMapper">
+
+  <sql id="applicationColumns">
+    a.id,
+    a.application_no AS applicationNo,
+    a.barcode_no AS barcodeNo,
+    a.sample_id AS sampleId,
+    a.patient_id AS patientId,
+    a.visit_no AS visitNo,
+    a.patient_name AS patientName,
+    a.bed_no AS bedNo,
+    a.gender,
+    a.age,
+    a.age_unit AS ageUnit,
+    CONCAT(COALESCE(a.age, ''), COALESCE(a.age_unit, '')) AS ageDisplay,
+    a.specimen_type_code AS specimenTypeCode,
+    a.specimen_type AS specimenType,
+    a.container_type AS containerType,
+    a.test_items AS testItems,
+    a.special_disease AS specialDisease,
+    a.id_card AS idCard,
+    a.dept_code AS deptCode,
+    a.dept_name AS deptName,
+    a.doctor_code AS doctorCode,
+    a.doctor_name AS doctorName,
+    DATE_FORMAT(a.application_time, '%Y-%m-%d %H:%i:%s') AS applicationTime,
+    a.urgency,
+    a.external_flag AS externalFlag,
+    a.invalid_flag AS invalidFlag,
+    a.sample_status AS sampleStatus,
+    a.sampler_code AS samplerCode,
+    a.sampler_name AS samplerName,
+    DATE_FORMAT(a.sampling_time, '%Y-%m-%d %H:%i:%s') AS samplingTime,
+    a.remark
+  </sql>
+
+  <sql id="applicationFilters">
+    AND a.application_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+    AND a.application_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    <if test="deptCode != null and deptCode != ''">
+      AND a.dept_code = #{deptCode}
+    </if>
+    <if test="doctorCode != null and doctorCode != ''">
+      AND a.doctor_code = #{doctorCode}
+    </if>
+    <if test="specimenTypeCode != null and specimenTypeCode != ''">
+      AND a.specimen_type_code = #{specimenTypeCode}
+    </if>
+    <if test="patientKeyword != null and patientKeyword != ''">
+      AND (a.patient_name LIKE CONCAT('%', #{patientKeyword}, '%')
+           OR a.visit_no LIKE CONCAT('%', #{patientKeyword}, '%'))
+    </if>
+    <if test="patientId != null and patientId != ''">
+      AND a.patient_id = #{patientId}
+    </if>
+  </sql>
+
+  <select id="selectApplicationList" resultType="java.util.Map">
+    SELECT
+    <include refid="applicationColumns"/>
+    FROM bgxt_inpatient_application a
+    WHERE 1 = 1
+    <include refid="applicationFilters"/>
+    <if test="showInvalid == null or showInvalid == false">
+      AND COALESCE(a.invalid_flag, 0) = 0
+    </if>
+    ORDER BY a.application_time DESC, a.id DESC
+  </select>
+
+  <select id="selectSamplingList" resultType="java.util.Map">
+    SELECT
+    <include refid="applicationColumns"/>
+    FROM bgxt_inpatient_application a
+    WHERE COALESCE(a.invalid_flag, 0) = 0
+    <include refid="applicationFilters"/>
+    <if test="samplerCode != null and samplerCode != ''">
+      AND a.sampler_code = #{samplerCode}
+    </if>
+    <if test="sampleStatus != null">
+      AND a.sample_status = #{sampleStatus}
+    </if>
+    ORDER BY
+      CASE a.sample_status WHEN 0 THEN 0 WHEN 1 THEN 1 ELSE 2 END,
+      a.application_time DESC,
+      a.id DESC
+  </select>
+
+  <select id="selectSamplingItems" resultType="java.util.Map">
+    SELECT
+      a.id AS applicationId,
+      a.application_no AS applicationNo,
+      a.visit_type AS visitType,
+      a.patient_name AS patientName,
+      a.gender,
+      a.age,
+      COALESCE(a.inpatient_no, a.outpatient_no, a.application_no) AS patientId,
+      COALESCE(a.inpatient_no, a.application_no) AS visitNo,
+      COALESCE(w.bed_no, '') AS bedNo,
+      i.id AS itemId,
+      i.combo_id AS comboId,
+      i.project_name AS projectName,
+      i.specimen_type AS specimenType,
+      i.category,
+      i.amount,
+      i.print_barcode AS printBarcode,
+      DATE_FORMAT(a.application_time, '%Y-%m-%d %H:%i:%s') AS applicationTime,
+      DATE_FORMAT(COALESCE(w.application_time, a.application_time), '%Y-%m-%d %H:%i:%s') AS inpatientApplicationTime
+    FROM bgxt_patient_application a
+    JOIN bgxt_patient_application_item i ON a.id = i.application_id
+    LEFT JOIN bgxt_inpatient_application w
+      ON w.application_no COLLATE utf8mb4_unicode_ci = a.application_no COLLATE utf8mb4_unicode_ci
+    WHERE a.visit_type = '住院'
+      AND COALESCE(a.status, 1) = 1
+      AND COALESCE(i.print_barcode, 0) = 0
+      AND a.application_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+      AND a.application_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    <if test="deptCode != null and deptCode != ''">
+      AND w.dept_code = #{deptCode}
+    </if>
+    <if test="doctorCode != null and doctorCode != ''">
+      AND w.doctor_code = #{doctorCode}
+    </if>
+    <if test="specimenType != null and specimenType != ''">
+      AND i.specimen_type = #{specimenType}
+    </if>
+    <if test="patientKeyword != null and patientKeyword != ''">
+      AND (a.patient_name LIKE CONCAT('%', #{patientKeyword}, '%')
+           OR a.application_no LIKE CONCAT('%', #{patientKeyword}, '%')
+           OR a.inpatient_no LIKE CONCAT('%', #{patientKeyword}, '%')
+           OR a.outpatient_no LIKE CONCAT('%', #{patientKeyword}, '%'))
+    </if>
+    <if test="patientId != null and patientId != ''">
+      AND (a.inpatient_no = #{patientId} OR a.outpatient_no = #{patientId})
+    </if>
+    ORDER BY a.application_time DESC, a.id DESC, i.id
+  </select>
+
+  <select id="selectStatusCounts" resultType="java.util.Map">
+    SELECT a.sample_status AS sampleStatus, COUNT(*) AS total
+    FROM bgxt_inpatient_application a
+    WHERE COALESCE(a.invalid_flag, 0) = 0
+    <include refid="applicationFilters"/>
+    <if test="samplerCode != null and samplerCode != ''">
+      AND a.sampler_code = #{samplerCode}
+    </if>
+    GROUP BY a.sample_status
+  </select>
+
+  <sql id="inpatientSampleColumns">
+    b.brxx_id AS id,
+    COALESCE(w.id, pa.id) AS applicationId,
+    COALESCE(b.bgbh, w.application_no, pa.application_no) AS applicationNo,
+    b.brxx_tmh AS barcode,
+    b.syh AS sampleNo,
+    b.brbh AS patientId,
+    COALESCE(w.visit_no, pa.inpatient_no, b.brbh) AS visitNo,
+    b.brxm AS patientName,
+    CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END AS sex,
+    b.brnl AS age,
+    CASE b.nllx WHEN '1' THEN '岁' WHEN '2' THEN '月' WHEN '3' THEN '天' WHEN '4' THEN '小时'
+         WHEN 'Y' THEN '岁' WHEN 'M' THEN '月' WHEN 'D' THEN '天' ELSE COALESCE(b.nllx, '') END AS ageUnit,
+    b.ksdm AS deptCode,
+    COALESCE(k.ksmc, w.dept_name, b.ksdm) AS deptName,
+    COALESCE(b.sjys, w.doctor_code) AS doctorCode,
+    COALESCE(c.czyxm, w.doctor_name, b.sjys) AS doctorName,
+    CAST(COALESCE(b.bbzl, 1) AS CHAR) AS specimenTypeCode,
+    COALESCE(d.bmsm, w.specimen_type, '其他') AS specimenType,
+    COALESCE(d.cjyq, w.container_type, '') AS containerType,
+    COALESCE(b.bgmc, w.test_items, '') AS testItems,
+    COALESCE(b.syqk, w.urgency, 0) AS urgency,
+    CASE WHEN COALESCE(b.sfbz, w.invalid_flag, 0) = 1 THEN 1 ELSE 0 END AS invalidFlag,
+    DATE_FORMAT(COALESCE(b.jyrq, w.application_time, pa.application_time), '%Y-%m-%d %H:%i:%s') AS applicationTime,
+    CASE
+      WHEN EXISTS (SELECT 1 FROM bgxt_sample_reject jr WHERE jr.brxx_id = b.brxx_id) THEN 9
+      ELSE COALESCE(
+        CASE
+          WHEN COALESCE(b.ybzt, 0) = 3 THEN 7
+          WHEN COALESCE(b.ybzt, 0) = 6 THEN 6
+          WHEN COALESCE(b.ybzt, 0) = 5 THEN 5
+          WHEN COALESCE(b.ybzt, 0) = 4 THEN 4
+          ELSE NULL
+        END,
+        p.process_code,
+        CASE
+          WHEN COALESCE(b.ybzt, 0) = 3 THEN 7
+          WHEN COALESCE(b.ybzt, 0) = 6 THEN 6
+          WHEN COALESCE(b.ybzt, 0) = 5 THEN 5
+          WHEN COALESCE(b.ybzt, 0) = 4 THEN 4
+          WHEN r.id IS NOT NULL THEN 3
+          WHEN COALESCE(o.sample_status, 0) &gt;= 2 THEN 2
+          WHEN COALESCE(o.sample_status, 0) = 1 OR COALESCE(b.ybzt, 0) = 1 THEN 1
+          ELSE 0
+        END
+      )
+    END AS sampleStatus,
+    COALESCE(o.collector_code, cp.operator_code, b.czy) AS collectorCode,
+    COALESCE(o.collector_name, cp.operator_name, cz.czyxm, b.czy) AS collectorName,
+    DATE_FORMAT(COALESCE(o.sampling_time, cp.operate_time, b.czrq), '%Y-%m-%d %H:%i:%s') AS samplingTime,
+    o.sample_site AS sampleSite,
+    o.remark AS remark
+  </sql>
+
+  <sql id="inpatientSampleFilters">
+    <if test="_parameter.containsKey('beginDate') and beginDate != null and beginDate != ''">
+      AND COALESCE(b.jyrq, w.application_time, pa.application_time) &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+    </if>
+    <if test="_parameter.containsKey('endDate') and endDate != null and endDate != ''">
+      AND COALESCE(b.jyrq, w.application_time, pa.application_time) &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    </if>
+    <if test="_parameter.containsKey('deptCode') and deptCode != null and deptCode != ''">
+      AND b.ksdm = #{deptCode}
+    </if>
+    <if test="_parameter.containsKey('doctorCode') and doctorCode != null and doctorCode != ''">
+      AND COALESCE(b.sjys, w.doctor_code) = #{doctorCode}
+    </if>
+    <if test="_parameter.containsKey('samplerCode') and samplerCode != null and samplerCode != ''">
+      AND COALESCE(o.collector_code, cp.operator_code, b.czy) = #{samplerCode}
+    </if>
+    <if test="_parameter.containsKey('specimenType') and specimenType != null and specimenType != ''">
+      AND CAST(b.bbzl AS CHAR) = #{specimenType}
+    </if>
+    <if test="_parameter.containsKey('patientKeyword') and patientKeyword != null and patientKeyword != ''">
+      AND (b.brxm LIKE CONCAT('%', #{patientKeyword}, '%')
+           OR b.brbh LIKE CONCAT('%', #{patientKeyword}, '%')
+           OR b.brxx_tmh LIKE CONCAT('%', #{patientKeyword}, '%'))
+    </if>
+    <if test="_parameter.containsKey('patientId') and patientId != null and patientId != ''">
+      AND b.brbh = #{patientId}
+    </if>
+  </sql>
+
+  <sql id="inpatientSampleInner">
+    SELECT
+      <include refid="inpatientSampleColumns"/>
+    FROM bgxt_brxx b
+    LEFT JOIN bgxt_inpatient_application w
+      ON w.application_no COLLATE utf8mb4_unicode_ci = b.bgbh COLLATE utf8mb4_unicode_ci
+    LEFT JOIN bgxt_patient_application pa
+      ON pa.application_no COLLATE utf8mb4_unicode_ci = b.bgbh COLLATE utf8mb4_unicode_ci
+    LEFT JOIN bgxt_outpatient_sampling o ON b.brxx_id = o.sample_id
+    LEFT JOIN bgxt_sample_process cp
+      ON cp.brxx_id = b.brxx_id AND cp.process_code = 1
+    LEFT JOIN (
+      SELECT brxx_id, MAX(process_code) AS process_code
+      FROM bgxt_sample_process
+      GROUP BY brxx_id
+    ) p ON p.brxx_id = b.brxx_id
+    LEFT JOIN (
+      SELECT brxx_id, MAX(id) AS receive_id
+      FROM bgxt_sample_receive_record
+      WHERE COALESCE(canceled, 0) = 0
+      GROUP BY brxx_id
+    ) rr ON rr.brxx_id = b.brxx_id
+    LEFT JOIN bgxt_sample_receive_record r ON r.id = rr.receive_id
+    LEFT JOIN sys_kssz k ON CAST(b.ksdm AS CHAR) = CAST(k.ksdm AS CHAR)
+    LEFT JOIN sys_czydm c ON CAST(b.sjys AS CHAR) = CAST(c.czydm AS CHAR)
+    LEFT JOIN sys_czydm cz ON CAST(b.czy AS CHAR) = CAST(cz.czydm AS CHAR)
+    LEFT JOIN sys_bbzl_dict d ON COALESCE(b.bbzl, 0) = d.bm
+    WHERE b.brlb = 2
+      AND b.brxm IS NOT NULL
+      AND TRIM(b.brxm) != ''
+      AND b.brxx_tmh IS NOT NULL
+      AND TRIM(b.brxx_tmh) != ''
+      AND COALESCE(b.sfbz, 0) = 0
+      <!-- 只有已打印条码（或已进入后续流程）的住院样本才进入"已开申请单"；
+           申请单刚建立时生成的待采样占位样本不在这里显示，避免未采样就出现在清单里 -->
+      AND (
+        COALESCE(b.ybzt, 0) &gt; 0
+        OR EXISTS (
+          SELECT 1 FROM bgxt_sample_process p
+          WHERE p.brxx_id = b.brxx_id
+        )
+      )
+    <include refid="inpatientSampleFilters"/>
+  </sql>
+
+  <select id="selectInpatientSampleList" resultType="java.util.Map">
+    SELECT
+      t.id,
+      t.applicationId,
+      t.applicationNo,
+      t.barcode,
+      t.sampleNo,
+      t.patientId,
+      t.visitNo,
+      t.patientName,
+      t.sex,
+      t.age,
+      t.ageUnit,
+      t.deptCode,
+      t.deptName,
+      t.doctorCode,
+      t.doctorName,
+      t.specimenTypeCode,
+      t.specimenType,
+      t.containerType,
+      t.testItems,
+      t.urgency,
+      t.invalidFlag,
+      t.applicationTime,
+      t.sampleStatus,
+      t.collectorCode,
+      t.collectorName,
+      t.samplingTime,
+      t.sampleSite,
+      t.remark
+    FROM (
+      <include refid="inpatientSampleInner"/>
+    ) t
+    WHERE 1 = 1
+    <if test="sampleStatus != null">
+      AND t.sampleStatus = #{sampleStatus}
+    </if>
+    ORDER BY
+      CASE t.sampleStatus WHEN 0 THEN 0 WHEN 1 THEN 1 WHEN 2 THEN 2 ELSE 3 END,
+      t.applicationTime DESC,
+      t.id DESC
+  </select>
+
+  <select id="selectInpatientSampleStatusCounts" resultType="java.util.Map">
+    SELECT t.sampleStatus, COUNT(*) AS total
+    FROM (
+      <include refid="inpatientSampleInner"/>
+    ) t
+    GROUP BY t.sampleStatus
+  </select>
+
+  <select id="selectInpatientSampleById" resultType="java.util.Map">
+    SELECT
+      t.id,
+      t.applicationId,
+      t.applicationNo,
+      t.barcode,
+      t.sampleNo,
+      t.patientId,
+      t.visitNo,
+      t.patientName,
+      t.sex,
+      t.age,
+      t.ageUnit,
+      t.deptCode,
+      t.deptName,
+      t.doctorCode,
+      t.doctorName,
+      t.specimenTypeCode,
+      t.specimenType,
+      t.containerType,
+      t.testItems,
+      t.urgency,
+      t.invalidFlag,
+      t.applicationTime,
+      t.sampleStatus,
+      t.collectorCode,
+      t.collectorName,
+      t.samplingTime,
+      t.sampleSite,
+      t.remark
+    FROM (
+      <include refid="inpatientSampleInner"/>
+    ) t
+    WHERE t.id = #{sampleId}
+    LIMIT 1
+  </select>
+
+  <select id="selectInpatientSampleByBarcode" resultType="java.util.Map">
+    SELECT
+      t.id,
+      t.applicationId,
+      t.applicationNo,
+      t.barcode,
+      t.sampleNo,
+      t.patientId,
+      t.visitNo,
+      t.patientName,
+      t.sex,
+      t.age,
+      t.ageUnit,
+      t.deptCode,
+      t.deptName,
+      t.doctorCode,
+      t.doctorName,
+      t.specimenTypeCode,
+      t.specimenType,
+      t.containerType,
+      t.testItems,
+      t.urgency,
+      t.invalidFlag,
+      t.applicationTime,
+      t.sampleStatus,
+      t.collectorCode,
+      t.collectorName,
+      t.samplingTime,
+      t.sampleSite,
+      t.remark
+    FROM (
+      <include refid="inpatientSampleInner"/>
+    ) t
+    WHERE t.barcode = #{barcode}
+       OR t.sampleNo = #{barcode}
+    LIMIT 1
+  </select>
+
+  <update id="markInpatientSampleSampled">
+    UPDATE bgxt_brxx
+    SET ybzt = 1,
+        czy = #{collectorCode},
+        czrq = NOW()
+    WHERE brxx_id = #{sampleId}
+      AND brlb = 2
+      AND COALESCE(sfbz, 0) = 0
+  </update>
+
+  <select id="selectApplicationsByIds" resultType="java.util.Map">
+    SELECT
+    <include refid="applicationColumns"/>
+    FROM bgxt_inpatient_application a
+    WHERE a.id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">
+      #{id}
+    </foreach>
+    ORDER BY a.id
+  </select>
+
+  <select id="selectApplicationByBarcode" resultType="java.util.Map">
+    SELECT
+    <include refid="applicationColumns"/>
+    FROM bgxt_inpatient_application a
+    WHERE a.barcode_no = #{barcode}
+       OR a.sample_id = (SELECT brxx_id FROM bgxt_brxx WHERE brxx_tmh = #{barcode} LIMIT 1)
+    LIMIT 1
+  </select>
+
+  <select id="selectDepartmentOptions" resultType="java.util.Map">
+    SELECT k.ksdm AS value, COALESCE(k.ksmc, k.ksdm) AS label
+    FROM sys_kssz k
+    WHERE COALESCE(k.sybz, 1) = 1
+      AND k.ksdm IS NOT NULL
+      AND k.ksdm &lt;&gt; ''
+    ORDER BY k.ksdm
+  </select>
+
+  <select id="selectDoctorOptions" resultType="java.util.Map">
+    SELECT c.czydm AS value, COALESCE(c.czyxm, c.czydm) AS label
+    FROM sys_czydm c
+    WHERE COALESCE(c.sybz, 1) = 1
+      AND c.czydm IS NOT NULL
+      AND c.czydm &lt;&gt; ''
+    ORDER BY c.czydm
+  </select>
+
+  <select id="selectSamplerOptions" resultType="java.util.Map">
+    SELECT c.czydm AS value, COALESCE(c.czyxm, c.czydm) AS label
+    FROM sys_czydm c
+    WHERE COALESCE(c.sybz, 1) = 1
+    ORDER BY c.czydm
+  </select>
+
+  <select id="selectSpecimenTypeOptions" resultType="java.util.Map">
+    SELECT CAST(d.bm AS CHAR) AS value, d.bmsm AS label
+    FROM sys_bbzl_dict d
+    WHERE d.bmsm IS NOT NULL
+      AND d.bmsm &lt;&gt; ''
+    ORDER BY d.xssx, d.bm
+  </select>
+
+  <insert id="upsertApplicationsFromInterfaceMirror">
+    INSERT INTO bgxt_patient_application (
+      application_no, visit_type, patient_name, gender, age, inpatient_no,
+      application_time, status, created_at, updated_at
+    )
+    SELECT
+      h.his_order_no,
+      '住院',
+      MAX(NULLIF(h.patient_name, '')),
+      MAX(NULLIF(h.gender, '')),
+      MAX(NULLIF(h.age, '')),
+      COALESCE(
+        MAX(NULLIF(h.inpatient_no, '')),
+        MAX(NULLIF(h.visit_no, '')),
+        MAX(NULLIF(h.patient_id, ''))
+      ),
+      MAX(h.application_time),
+      CASE WHEN MAX(CASE WHEN h.charge_status = '1' THEN 1 ELSE 0 END) = 1 THEN 1 ELSE 0 END,
+      NOW(),
+      NOW()
+    FROM lis_interface_order_combo h
+    WHERE h.visit_type = '住院'
+      AND h.his_order_no IS NOT NULL
+      AND h.lis_combo_id IS NOT NULL
+      AND COALESCE(h.source_status, '1') NOT IN ('0', 'INVALID', 'CANCEL', 'CANCELED', 'CANCELLED')
+    GROUP BY h.his_order_no
+    ON DUPLICATE KEY UPDATE
+      visit_type = VALUES(visit_type),
+      patient_name = COALESCE(VALUES(patient_name), patient_name),
+      gender = COALESCE(VALUES(gender), gender),
+      age = COALESCE(VALUES(age), age),
+      inpatient_no = COALESCE(VALUES(inpatient_no), inpatient_no),
+      application_time = COALESCE(VALUES(application_time), application_time),
+      status = VALUES(status),
+      updated_at = NOW()
+  </insert>
+
+  <insert id="insertMissingItemsFromInterfaceMirror">
+    INSERT INTO bgxt_patient_application_item (
+      application_id, his_order_item_no, combo_id, project_name, specimen_type,
+      urgent, project_code, status_code, category, amount, print_barcode, created_at
+    )
+    SELECT
+      a.id,
+      h.his_order_item_no,
+      h.lis_combo_id,
+      COALESCE(z.zhmc, h.lis_combo_name),
+      COALESCE(d.bmsm, h.specimen_type, ''),
+      COALESCE(h.urgency, 0),
+      h.his_combo_code,
+      CASE WHEN h.charge_status = '2' THEN '已退费'
+           WHEN h.charge_status = '1' THEN '待采样'
+           ELSE '未收费' END,
+      COALESCE(z.zhlx, ''),
+      COALESCE(h.amount, 0),
+      CASE WHEN h.charge_status = '1' THEN 0 ELSE 1 END,
+      NOW()
+    FROM lis_interface_order_combo h
+    JOIN bgxt_patient_application a
+      ON a.application_no COLLATE utf8mb4_unicode_ci = h.his_order_no COLLATE utf8mb4_unicode_ci
+    LEFT JOIN bgxt_xmzh_zb z ON z.zhid = h.lis_combo_id
+    LEFT JOIN sys_bbzl_dict d ON d.bm = z.bbzl
+    WHERE h.visit_type = '住院'
+      AND h.his_order_no IS NOT NULL
+      AND h.lis_combo_id IS NOT NULL
+      AND COALESCE(h.source_status, '1') NOT IN ('0', 'INVALID', 'CANCEL', 'CANCELED', 'CANCELLED')
+      AND NOT EXISTS (
+        SELECT 1 FROM bgxt_patient_application_item ei
+        WHERE ei.application_id = a.id
+          AND ei.combo_id = h.lis_combo_id
+      )
+  </insert>
+
+  <insert id="upsertApplicationsFromInterfaceMirrorByVisitType">
+    INSERT INTO bgxt_patient_application (
+      application_no, visit_type, patient_name, gender, age, patient_id, visit_no,
+      outpatient_no, inpatient_no, application_time, status, created_at, updated_at
+    )
+    SELECT
+      h.his_order_no,
+      #{visitType},
+      MAX(NULLIF(h.patient_name, '')),
+      MAX(NULLIF(h.gender, '')),
+      MAX(NULLIF(h.age, '')),
+      COALESCE(MAX(NULLIF(h.patient_id, '')), MAX(NULLIF(h.visit_no, ''))),
+      MAX(NULLIF(h.visit_no, '')),
+      MAX(NULLIF(h.outpatient_no, '')),
+      MAX(NULLIF(h.inpatient_no, '')),
+      MAX(h.application_time),
+      CASE WHEN MAX(CASE WHEN h.charge_status = '1' THEN 1 ELSE 0 END) = 1 THEN 1 ELSE 0 END,
+      NOW(),
+      NOW()
+    FROM lis_interface_order_combo h
+    WHERE h.visit_type COLLATE utf8mb4_unicode_ci = #{visitType} COLLATE utf8mb4_unicode_ci
+      AND h.his_order_no IS NOT NULL
+      AND h.lis_combo_id IS NOT NULL
+      AND COALESCE(h.source_status, '1') NOT IN ('0', 'INVALID', 'CANCEL', 'CANCELED', 'CANCELLED')
+    GROUP BY h.his_order_no
+    ON DUPLICATE KEY UPDATE
+      visit_type = VALUES(visit_type),
+      patient_name = COALESCE(VALUES(patient_name), patient_name),
+      gender = COALESCE(VALUES(gender), gender),
+      age = COALESCE(VALUES(age), age),
+      patient_id = COALESCE(VALUES(patient_id), patient_id),
+      visit_no = COALESCE(VALUES(visit_no), visit_no),
+      outpatient_no = COALESCE(VALUES(outpatient_no), outpatient_no),
+      inpatient_no = COALESCE(VALUES(inpatient_no), inpatient_no),
+      application_time = COALESCE(VALUES(application_time), application_time),
+      status = VALUES(status),
+      updated_at = NOW()
+  </insert>
+
+  <insert id="insertMissingItemsFromInterfaceMirrorByVisitType">
+    INSERT INTO bgxt_patient_application_item (
+      application_id, his_order_item_no, combo_id, project_name, specimen_type,
+      urgent, project_code, status_code, category, amount, print_barcode, created_at
+    )
+    SELECT
+      a.id,
+      h.his_order_item_no,
+      h.lis_combo_id,
+      COALESCE(z.zhmc, h.lis_combo_name),
+      COALESCE(d.bmsm, h.specimen_type, ''),
+      COALESCE(h.urgency, 0),
+      h.his_combo_code,
+      CASE WHEN h.charge_status = '2' THEN '已退费'
+           WHEN h.charge_status = '1' THEN '待采样' ELSE '未收费' END,
+      COALESCE(z.zhlx, ''),
+      COALESCE(h.amount, 0),
+      CASE WHEN h.charge_status = '1' THEN 0 ELSE 1 END,
+      NOW()
+    FROM lis_interface_order_combo h
+    JOIN bgxt_patient_application a
+      ON a.application_no COLLATE utf8mb4_unicode_ci = h.his_order_no COLLATE utf8mb4_unicode_ci
+    LEFT JOIN bgxt_xmzh_zb z ON z.zhid = h.lis_combo_id
+    LEFT JOIN sys_bbzl_dict d ON d.bm = z.bbzl
+    WHERE h.visit_type COLLATE utf8mb4_unicode_ci = #{visitType} COLLATE utf8mb4_unicode_ci
+      AND a.visit_type COLLATE utf8mb4_unicode_ci = #{visitType} COLLATE utf8mb4_unicode_ci
+      AND h.his_order_no IS NOT NULL
+      AND h.lis_combo_id IS NOT NULL
+      AND COALESCE(h.source_status, '1') NOT IN ('0', 'INVALID', 'CANCEL', 'CANCELED', 'CANCELLED')
+      AND NOT EXISTS (
+        SELECT 1 FROM bgxt_patient_application_item ei
+        WHERE ei.application_id = a.id
+          AND (
+            (h.his_order_item_no IS NOT NULL
+              AND ei.his_order_item_no COLLATE utf8mb4_unicode_ci = h.his_order_item_no COLLATE utf8mb4_unicode_ci)
+            OR (h.his_order_item_no IS NULL AND ei.combo_id = h.lis_combo_id)
+          )
+      )
+  </insert>
+
+  <update id="updateExistingItemsFromInterfaceMirror">
+    UPDATE bgxt_patient_application_item i
+    JOIN bgxt_patient_application a
+      ON a.id = i.application_id
+      AND a.visit_type COLLATE utf8mb4_unicode_ci = #{visitType} COLLATE utf8mb4_unicode_ci
+    JOIN lis_interface_order_combo h
+      ON h.his_order_no COLLATE utf8mb4_unicode_ci = a.application_no COLLATE utf8mb4_unicode_ci
+      AND h.visit_type COLLATE utf8mb4_unicode_ci = #{visitType} COLLATE utf8mb4_unicode_ci
+      AND (
+        (h.his_order_item_no IS NOT NULL
+          AND i.his_order_item_no COLLATE utf8mb4_unicode_ci = h.his_order_item_no COLLATE utf8mb4_unicode_ci)
+        OR (h.his_order_item_no IS NULL AND i.combo_id = h.lis_combo_id)
+      )
+    LEFT JOIN bgxt_xmzh_zb z ON z.zhid = h.lis_combo_id
+    LEFT JOIN sys_bbzl_dict d ON d.bm = z.bbzl
+    SET
+      i.his_order_item_no = h.his_order_item_no,
+      i.combo_id = h.lis_combo_id,
+      i.project_name = COALESCE(z.zhmc, h.lis_combo_name),
+      i.specimen_type = COALESCE(d.bmsm, h.specimen_type, ''),
+      i.urgent = COALESCE(h.urgency, 0),
+      i.project_code = h.his_combo_code,
+      i.category = COALESCE(z.zhlx, ''),
+      i.amount = COALESCE(h.amount, 0),
+      i.print_barcode = CASE
+        WHEN COALESCE(h.charge_status, '0') = '2' THEN 1
+        WHEN h.charge_status = '1' AND COALESCE(i.status_code, '') IN ('', '未收费') THEN 0
+        ELSE COALESCE(i.print_barcode, 0)
+      END,
+      i.status_code = CASE
+        WHEN COALESCE(h.charge_status, '0') = '2' THEN '已退费'
+        WHEN h.charge_status = '1' AND COALESCE(i.status_code, '') IN ('', '未收费') THEN '待采样'
+        WHEN COALESCE(i.status_code, '') = '' THEN '未收费'
+        ELSE i.status_code
+      END
+    WHERE h.his_order_no IS NOT NULL
+      AND h.lis_combo_id IS NOT NULL
+      AND COALESCE(h.source_status, '1') NOT IN ('0', 'INVALID', 'CANCEL', 'CANCELED', 'CANCELLED')
+      AND (
+        COALESCE(i.his_order_item_no, '') COLLATE utf8mb4_unicode_ci != COALESCE(h.his_order_item_no, '') COLLATE utf8mb4_unicode_ci
+        OR COALESCE(i.combo_id, 0) != COALESCE(h.lis_combo_id, 0)
+        OR COALESCE(i.project_name, '') COLLATE utf8mb4_unicode_ci != COALESCE(COALESCE(z.zhmc, h.lis_combo_name), '') COLLATE utf8mb4_unicode_ci
+        OR COALESCE(i.specimen_type, '') COLLATE utf8mb4_unicode_ci != COALESCE(COALESCE(d.bmsm, h.specimen_type), '') COLLATE utf8mb4_unicode_ci
+        OR COALESCE(i.urgent, 0) != COALESCE(h.urgency, 0)
+        OR COALESCE(i.project_code, '') COLLATE utf8mb4_unicode_ci != COALESCE(h.his_combo_code, '') COLLATE utf8mb4_unicode_ci
+        OR COALESCE(i.category, '') COLLATE utf8mb4_unicode_ci != COALESCE(z.zhlx, '') COLLATE utf8mb4_unicode_ci
+        OR COALESCE(i.amount, 0) != COALESCE(h.amount, 0)
+        OR COALESCE(i.status_code, '') != CASE
+          WHEN COALESCE(h.charge_status, '0') = '2' THEN '已退费'
+          WHEN h.charge_status = '1' AND COALESCE(i.status_code, '') IN ('', '未收费') THEN '待采样'
+          WHEN COALESCE(i.status_code, '') = '' THEN '未收费'
+          ELSE i.status_code
+        END
+        OR COALESCE(i.print_barcode, 0) != CASE
+          WHEN COALESCE(h.charge_status, '0') = '2' THEN 1
+          WHEN h.charge_status = '1' AND COALESCE(i.status_code, '') IN ('', '未收费') THEN 0
+          ELSE COALESCE(i.print_barcode, 0)
+        END
+      )
+  </update>
+
+  <insert id="upsertFromStage">
+    INSERT INTO bgxt_inpatient_application (
+      application_no, barcode_no, patient_id, visit_no, patient_name, bed_no, gender, age, age_unit,
+      specimen_type_code, specimen_type, container_type, test_items, special_disease, id_card,
+      dept_code, dept_name, doctor_code, doctor_name, application_time, urgency, external_flag,
+      invalid_flag, sample_status, remark, his_synced_at
+    )
+    SELECT
+      s.application_no, NULL, s.patient_id, s.visit_no, s.patient_name, s.bed_no, s.gender, s.age, s.age_unit,
+      s.specimen_type_code, s.specimen_type, s.container_type, s.test_items, s.special_disease, s.id_card,
+      s.dept_code, s.dept_name, s.doctor_code, s.doctor_name, s.application_time, COALESCE(s.urgency, 0),
+      COALESCE(s.external_flag, 0), COALESCE(s.invalid_flag, 0), 0, s.remark, NOW()
+    FROM his_inpatient_application_stage s
+    WHERE s.application_no IS NOT NULL AND s.application_no &lt;&gt; ''
+    ON DUPLICATE KEY UPDATE
+      patient_id = VALUES(patient_id),
+      visit_no = VALUES(visit_no),
+      patient_name = VALUES(patient_name),
+      bed_no = VALUES(bed_no),
+      gender = VALUES(gender),
+      age = VALUES(age),
+      age_unit = VALUES(age_unit),
+      specimen_type_code = VALUES(specimen_type_code),
+      specimen_type = VALUES(specimen_type),
+      container_type = VALUES(container_type),
+      test_items = VALUES(test_items),
+      special_disease = VALUES(special_disease),
+      id_card = VALUES(id_card),
+      dept_code = VALUES(dept_code),
+      dept_name = VALUES(dept_name),
+      doctor_code = VALUES(doctor_code),
+      doctor_name = VALUES(doctor_name),
+      application_time = VALUES(application_time),
+      urgency = VALUES(urgency),
+      external_flag = VALUES(external_flag),
+      invalid_flag = VALUES(invalid_flag),
+      remark = VALUES(remark),
+      his_synced_at = NOW()
+  </insert>
+
+  <update id="syncLinkedSamplesFromApplications">
+    UPDATE bgxt_brxx b
+    JOIN bgxt_inpatient_application a ON a.id = (
+      SELECT a2.id
+      FROM bgxt_inpatient_application a2
+      WHERE a2.sample_id = b.brxx_id
+         OR (b.bgbh IS NOT NULL AND b.bgbh &lt;&gt; ''
+             AND a2.application_no COLLATE utf8mb4_unicode_ci = b.bgbh COLLATE utf8mb4_unicode_ci)
+         OR (b.brxx_tmh IS NOT NULL AND b.brxx_tmh &lt;&gt; ''
+             AND a2.barcode_no COLLATE utf8mb4_unicode_ci = b.brxx_tmh COLLATE utf8mb4_unicode_ci)
+      ORDER BY
+        CASE
+          WHEN b.bgbh IS NOT NULL AND b.bgbh &lt;&gt; ''
+               AND a2.application_no COLLATE utf8mb4_unicode_ci = b.bgbh COLLATE utf8mb4_unicode_ci THEN 0
+          WHEN b.brxx_tmh IS NOT NULL AND b.brxx_tmh &lt;&gt; ''
+               AND a2.barcode_no COLLATE utf8mb4_unicode_ci = b.brxx_tmh COLLATE utf8mb4_unicode_ci THEN 1
+          WHEN a2.sample_id = b.brxx_id THEN 2
+          ELSE 3
+        END,
+        CASE WHEN a2.application_no LIKE 'LEGACY-%' THEN 1 ELSE 0 END,
+        a2.id DESC
+      LIMIT 1
+    )
+    SET b.ksdm = COALESCE(NULLIF(a.dept_code, ''), b.ksdm),
+        b.brch = COALESCE(NULLIF(a.bed_no, ''), b.brch),
+        b.sjys = COALESCE(NULLIF(a.doctor_name, ''), NULLIF(a.doctor_code, ''), b.sjys),
+        b.bgbh = COALESCE(NULLIF(b.bgbh, ''), a.application_no),
+        b.brbh = COALESCE(NULLIF(b.brbh, ''), NULLIF(a.visit_no, ''), NULLIF(a.patient_id, '')),
+        b.brxm = COALESCE(NULLIF(b.brxm, ''), NULLIF(a.patient_name, '')),
+        b.brnl = COALESCE(NULLIF(b.brnl, ''), NULLIF(a.age, '')),
+        b.lczd = COALESCE(NULLIF(a.special_disease, ''), b.lczd),
+        b.zjhm = COALESCE(NULLIF(a.id_card, ''), b.zjhm),
+        b.jyrq = COALESCE(b.jyrq, a.application_time),
+        b.syqk = CASE WHEN a.urgency IS NULL THEN b.syqk ELSE a.urgency END,
+        b.bz = COALESCE(NULLIF(a.remark, ''), b.bz)
+    WHERE COALESCE(a.invalid_flag, 0) = 0
+  </update>
+
+  <insert id="upsertLegacyInpatientSamples">
+    INSERT INTO bgxt_inpatient_application (
+      application_no, barcode_no, sample_id, patient_id, visit_no, patient_name, bed_no, gender, age,
+      age_unit, specimen_type_code, specimen_type, container_type, test_items, special_disease,
+      id_card, dept_code, dept_name, doctor_code, doctor_name, application_time, urgency,
+      external_flag, invalid_flag, sample_status, sampler_code, sampler_name, sampling_time,
+      his_synced_at, remark
+    )
+    SELECT
+      CONCAT('LEGACY-', b.brxx_id),
+      b.brxx_tmh,
+      b.brxx_id,
+      b.brbh,
+      b.brbh,
+      b.brxm,
+      b.brch,
+      CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END,
+      b.brnl,
+      CASE COALESCE(b.nllx, '') WHEN '1' THEN '岁' WHEN '2' THEN '月' WHEN '3' THEN '天'
+           WHEN 'Y' THEN '岁' WHEN 'M' THEN '月' WHEN 'D' THEN '天' ELSE b.nllx END,
+      CAST(COALESCE(b.bbzl, 1) AS CHAR),
+      COALESCE(d.bmsm, '其他'),
+      COALESCE(d.cjyq, ''),
+      COALESCE(b.bgmc, ''),
+      b.lczd,
+      b.zjhm,
+      b.ksdm,
+      COALESCE(k.ksmc, b.ksdm),
+      b.sjys,
+      b.sjys,
+      b.jyrq,
+      CASE WHEN COALESCE(b.syqk, 0) &gt;= 2 THEN 2 ELSE COALESCE(b.syqk, 0) END,
+      0,
+      COALESCE(b.sfbz, 0),
+      CASE
+        WHEN COALESCE(b.ybzt, 0) &gt;= 2 THEN 2
+        WHEN COALESCE(b.ybzt, 0) = 1 THEN 1
+        ELSE 0
+      END,
+      b.czy,
+      c.czyxm,
+      b.jyrq,
+      NOW(),
+      b.bz
+    FROM bgxt_brxx b
+    LEFT JOIN sys_bbzl_dict d ON COALESCE(b.bbzl, 0) = d.bm
+    LEFT JOIN sys_kssz k ON CAST(b.ksdm AS CHAR) = CAST(k.ksdm AS CHAR)
+    LEFT JOIN sys_czydm c ON CAST(b.czy AS CHAR) = CAST(c.czydm AS CHAR)
+    WHERE b.brlb = 2
+    ON DUPLICATE KEY UPDATE
+      barcode_no = COALESCE(bgxt_inpatient_application.barcode_no, VALUES(barcode_no)),
+      sample_id = COALESCE(bgxt_inpatient_application.sample_id, VALUES(sample_id)),
+      patient_name = VALUES(patient_name),
+      bed_no = VALUES(bed_no),
+      test_items = VALUES(test_items),
+      invalid_flag = VALUES(invalid_flag),
+      his_synced_at = NOW()
+  </insert>
+
+  <update id="updateSampleLink">
+    UPDATE bgxt_inpatient_application
+    SET sample_id = #{sampleId}, barcode_no = #{barcodeNo}, updated_at = NOW()
+    WHERE id = #{id}
+  </update>
+
+  <update id="updateRegistration">
+    UPDATE bgxt_inpatient_application
+    SET sample_status = COALESCE(#{sampleStatus}, sample_status),
+        sampler_code = CASE WHEN #{samplerCode} IS NULL OR #{samplerCode} = '' THEN sampler_code ELSE #{samplerCode} END,
+        sampler_name = CASE WHEN #{samplerName} IS NULL OR #{samplerName} = '' THEN sampler_name ELSE #{samplerName} END,
+        sampling_time = COALESCE(#{samplingTime}, sampling_time),
+        container_type = CASE WHEN #{containerType} IS NULL THEN container_type ELSE #{containerType} END,
+        remark = CASE WHEN #{remark} IS NULL THEN remark ELSE #{remark} END,
+        updated_at = NOW()
+    WHERE id = #{id}
+  </update>
+
+  <update id="appendTestItems">
+    UPDATE bgxt_inpatient_application
+    SET test_items = CASE
+      WHEN test_items IS NULL OR test_items = '' THEN #{items}
+      ELSE CONCAT(test_items, '、', #{items})
+    END,
+    updated_at = NOW()
+    WHERE id = #{id}
+  </update>
+
+  <update id="updateSampleStatusBySampleId">
+    UPDATE bgxt_inpatient_application
+    SET sample_status = #{sampleStatus},
+        updated_at = NOW()
+    WHERE sample_id = #{sampleId}
+  </update>
+
+</mapper>

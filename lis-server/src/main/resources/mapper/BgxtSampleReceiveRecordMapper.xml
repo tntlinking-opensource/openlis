@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.BgxtSampleReceiveRecordMapper">
+
+  <select id="selectSampleByBarcode" resultType="java.util.Map">
+    SELECT
+      b.brxx_id AS sampleId,
+      b.brlb AS patientTypeCode,
+      b.brxx_tmh AS barcode,
+      COALESCE(b.bgbh, '') AS applicationNo,
+      b.brbh AS patientId,
+      b.brxm AS patientName,
+      CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END AS sex,
+      b.brnl AS age,
+      CASE COALESCE(b.brlb, 0) WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检'
+           WHEN 4 THEN '急诊' ELSE '其他' END AS patientType,
+      COALESCE(NULLIF(b.bgmc, ''), (
+        SELECT GROUP_CONCAT(z.zhmc ORDER BY z.zhid SEPARATOR '、')
+        FROM bgxt_his_xm h LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id
+      ), '') AS projectName,
+      b.syh AS sampleNo,
+      b.sb_djid AS instrumentId,
+      COALESCE(s.sbmc, '') AS instrumentName,
+      COALESCE((
+        SELECT SUM(z.sfbz) FROM bgxt_his_xm h
+        LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id
+      ), 0) AS price,
+      COALESCE(d.bmsm, '其他') AS sampleType,
+      COALESCE(b.zjhm, '') AS idNumber,
+      COALESCE(b.lxfs, '') AS phone,
+      COALESCE(k.ksmc, b.ksdm, '') AS department,
+      COALESCE(b.brch, '') AS bedNumber,
+      COALESCE(b.syqk, 0) AS urgency,
+      0 AS externalFlag,
+      b.ybzt AS sampleStatus
+    FROM bgxt_brxx b
+    LEFT JOIN sys_sbdjb s ON b.sb_djid = s.sb_djid
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    LEFT JOIN sys_kssz k ON CAST(b.ksdm AS CHAR) = CAST(k.ksdm AS CHAR)
+    WHERE b.brxx_tmh = #{barcode}
+    LIMIT 1
+  </select>
+
+  <select id="selectReceiveBySampleId" resultType="java.util.Map">
+    SELECT * FROM bgxt_sample_receive_record
+    WHERE brxx_id = #{sampleId}
+    ORDER BY id DESC LIMIT 1
+  </select>
+
+  <select id="selectReceiveList" resultType="java.util.Map">
+    SELECT
+      t.*,
+      CASE t.sampleStatus
+        WHEN 0 THEN '待采样'
+        WHEN 1 THEN '已采集'
+        WHEN 2 THEN '已送出'
+        WHEN 3 THEN '已核收'
+        WHEN 4 THEN '检验中'
+        WHEN 5 THEN '已初审'
+        WHEN 6 THEN '已复审'
+        WHEN 7 THEN '已打印报告'
+        WHEN 8 THEN '取消审核'
+        WHEN 9 THEN '已拒收'
+        ELSE '未知'
+      END AS status,
+      CASE
+        WHEN COALESCE(t.loadedProjectCount, 0) &gt; 0 AND COALESCE(t.failedProjectCount, 0) &gt; 0 THEN '部分成功'
+        WHEN COALESCE(t.loadedProjectCount, 0) &gt; 0 THEN '上机成功'
+        WHEN COALESCE(t.failedProjectCount, 0) &gt; 0 THEN '上机失败'
+        ELSE '未上机'
+      END AS uploadStatusText
+    FROM (
+      SELECT
+        r.id,
+        r.brxx_id AS sampleId,
+        r.barcode,
+        r.patient_id AS patientId,
+        r.patient_name AS patientName,
+        r.sex,
+        r.age,
+        r.patient_type AS patientType,
+        COALESCE(b.bgbh, '') AS applicationNo,
+        r.project_name AS projectName,
+        r.sample_no AS sampleNo,
+        r.instrument_id AS instrumentId,
+        r.instrument_name AS instrumentName,
+        (SELECT COUNT(*) FROM bgxt_sample_instrument_route ir
+          WHERE ir.brxx_id = r.brxx_id AND ir.route_status = 'LOADED') AS loadedProjectCount,
+        (SELECT COUNT(*) FROM bgxt_sample_instrument_route ir
+          WHERE ir.brxx_id = r.brxx_id AND ir.route_status = 'FAILED') AS failedProjectCount,
+        (SELECT GROUP_CONCAT(DISTINCT NULLIF(ir.instrument_name, '') ORDER BY ir.instrument_name SEPARATOR '、')
+          FROM bgxt_sample_instrument_route ir
+          WHERE ir.brxx_id = r.brxx_id AND ir.route_status = 'LOADED') AS routeInstrumentNames,
+        r.price,
+        r.sample_type AS sampleType,
+        r.id_number AS idNumber,
+        r.phone,
+        r.department,
+        r.bed_number AS bedNumber,
+        r.urgency,
+        r.external_flag AS externalFlag,
+        DATE_FORMAT(r.receive_time, '%Y-%m-%d %H:%i:%s') AS receiveTime,
+        r.receiver_name AS receiverName,
+        r.canceled,
+        DATE_FORMAT(r.cancel_time, '%Y-%m-%d %H:%i:%s') AS cancelTime,
+        r.cancel_reason AS cancelReason,
+        CASE
+          WHEN EXISTS (SELECT 1 FROM bgxt_sample_reject jr WHERE jr.brxx_id = r.brxx_id) THEN '已拒收'
+          WHEN r.canceled = 1 THEN '已取消签收'
+          ELSE '已接收'
+        END AS receiveStatus,
+        <!-- 标本自身的状态流程：已拒收优先，其次 ybzt，再取流程表最大节点（与采样/门诊列表口径一致） -->
+        CASE
+          WHEN EXISTS (SELECT 1 FROM bgxt_sample_reject jr WHERE jr.brxx_id = r.brxx_id) THEN 9
+          ELSE COALESCE(
+            CASE b.ybzt WHEN 3 THEN 7 WHEN 6 THEN 6 WHEN 5 THEN 5 WHEN 4 THEN 4 ELSE NULL END,
+            (SELECT MAX(p.process_code) FROM bgxt_sample_process p WHERE p.brxx_id = r.brxx_id),
+            CASE WHEN COALESCE(b.ybzt, 0) = 1 THEN 1 ELSE 0 END
+          )
+        END AS sampleStatus
+      FROM bgxt_sample_receive_record r
+      LEFT JOIN bgxt_brxx b ON b.brxx_id = r.brxx_id
+      WHERE 1 = 1
+      <if test="beginDate != null and beginDate != ''">
+        AND r.receive_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+      </if>
+      <if test="endDate != null and endDate != ''">
+        AND r.receive_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+      </if>
+      <if test="deptCode != null and deptCode != ''">
+        AND r.department = #{deptCode}
+      </if>
+      <if test="instrumentId != null">
+        AND (
+          r.instrument_id = #{instrumentId}
+          OR EXISTS (
+            SELECT 1 FROM bgxt_sample_instrument_route route
+            WHERE route.brxx_id = r.brxx_id
+              AND route.sb_djid = #{instrumentId}
+              AND route.route_status = 'LOADED'
+          )
+        )
+      </if>
+      <if test="keyword != null and keyword != ''">
+        AND (r.patient_name LIKE CONCAT('%', #{keyword}, '%')
+             OR r.patient_id LIKE CONCAT('%', #{keyword}, '%')
+             OR r.barcode LIKE CONCAT('%', #{keyword}, '%'))
+      </if>
+      <if test="chargeItem != null and chargeItem != ''">
+        AND r.project_name LIKE CONCAT('%', #{chargeItem}, '%')
+      </if>
+      <if test="externalOnly != null and externalOnly">
+        AND r.external_flag = 1
+      </if>
+      <if test="acceptedOnly != null and acceptedOnly">
+        AND COALESCE(r.canceled, 0) = 0
+      </if>
+    ) t
+    WHERE 1 = 1
+    <if test="statusCodes != null and statusCodes.size() > 0">
+      AND t.sampleStatus IN
+      <foreach collection="statusCodes" item="code" open="(" separator="," close=")">
+        #{code}
+      </foreach>
+    </if>
+    ORDER BY t.receiveTime DESC, t.id DESC
+  </select>
+
+  <select id="selectSentOutList" resultType="java.util.Map">
+    SELECT
+      b.brxx_id AS sampleId,
+      b.brxx_tmh AS barcode,
+      b.brbh AS patientId,
+      b.brxm AS patientName,
+      CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END AS sex,
+      b.brnl AS age,
+      CASE COALESCE(b.brlb, 0) WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检'
+           WHEN 4 THEN '急诊' ELSE '其他' END AS patientType,
+      COALESCE(b.bgbh, '') AS applicationNo,
+      COALESCE(NULLIF(b.bgmc, ''), (
+        SELECT GROUP_CONCAT(z.zhmc ORDER BY z.zhid SEPARATOR '、')
+        FROM bgxt_his_xm h LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id
+      ), '') AS projectName,
+      b.syh AS sampleNo,
+      b.sb_djid AS instrumentId,
+      COALESCE(s.sbmc, '') AS instrumentName,
+      COALESCE((
+        SELECT SUM(z.sfbz) FROM bgxt_his_xm h
+        LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id
+      ), 0) AS price,
+      COALESCE(d.bmsm, '其他') AS sampleType,
+      COALESCE(b.zjhm, '') AS idNumber,
+      COALESCE(b.lxfs, '') AS phone,
+      COALESCE(k.ksmc, b.ksdm, '') AS department,
+      COALESCE(b.brch, '') AS bedNumber,
+      COALESCE(b.syqk, 0) AS urgency,
+      0 AS externalFlag,
+      DATE_FORMAT(sp.operate_time, '%Y-%m-%d %H:%i:%s') AS sentOutTime,
+      COALESCE(NULLIF(sp.operator_name, ''), sp.operator_code, '') AS sentOutOperator,
+      2 AS sampleStatus,
+      '已送出' AS status
+    FROM bgxt_brxx b
+    INNER JOIN bgxt_sample_process sp
+      ON sp.brxx_id = b.brxx_id AND sp.process_code = 2
+    LEFT JOIN sys_sbdjb s ON b.sb_djid = s.sb_djid
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    LEFT JOIN sys_kssz k ON CAST(b.ksdm AS CHAR) = CAST(k.ksdm AS CHAR)
+    WHERE COALESCE(b.sfbz, 0) = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM bgxt_sample_process later_process
+        WHERE later_process.brxx_id = b.brxx_id AND later_process.process_code &gt;= 3
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM bgxt_sample_receive_record rr
+        WHERE rr.brxx_id = b.brxx_id AND COALESCE(rr.canceled, 0) = 0
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM bgxt_sample_reject jr WHERE jr.brxx_id = b.brxx_id
+      )
+      <if test="beginDate != null and beginDate != ''">
+        AND sp.operate_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+      </if>
+      <if test="endDate != null and endDate != ''">
+        AND sp.operate_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+      </if>
+      <if test="deptCode != null and deptCode != ''">
+        AND b.ksdm = #{deptCode}
+      </if>
+      <if test="keyword != null and keyword != ''">
+        AND (
+          b.brxm LIKE CONCAT('%', #{keyword}, '%')
+          OR b.brbh LIKE CONCAT('%', #{keyword}, '%')
+          OR b.brxx_tmh LIKE CONCAT('%', #{keyword}, '%')
+        )
+      </if>
+    ORDER BY sp.operate_time DESC, b.brxx_id DESC
+  </select>
+
+  <insert id="upsertReceive">
+    INSERT INTO bgxt_sample_receive_record (
+      brxx_id, barcode, patient_id, patient_name, sex, age, patient_type,
+      project_name, sample_no, instrument_id, instrument_name, price, sample_type,
+      id_number, phone, department, bed_number, urgency, external_flag,
+      receive_time, receiver_code, receiver_name, canceled, created_at
+    )
+    VALUES (
+      #{brxxId}, #{barcode}, #{patientId}, #{patientName}, #{sex}, #{age}, #{patientType},
+      #{projectName}, #{sampleNo}, #{instrumentId}, #{instrumentName}, #{price}, #{sampleType},
+      #{idNumber}, #{phone}, #{department}, #{bedNumber}, #{urgency}, #{externalFlag},
+      #{receiveTime}, #{receiverCode}, #{receiverName}, 0, NOW()
+    )
+    ON DUPLICATE KEY UPDATE
+      barcode = VALUES(barcode),
+      patient_name = VALUES(patient_name),
+      project_name = VALUES(project_name),
+      instrument_id = VALUES(instrument_id),
+      instrument_name = VALUES(instrument_name),
+      receive_time = VALUES(receive_time),
+      receiver_code = VALUES(receiver_code),
+      receiver_name = VALUES(receiver_name),
+      canceled = 0,
+      cancel_time = NULL,
+      cancel_reason = NULL
+  </insert>
+
+</mapper>

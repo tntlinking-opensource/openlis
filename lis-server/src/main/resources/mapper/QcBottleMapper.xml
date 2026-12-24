@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.QcBottleMapper">
+
+    <sql id="bottleColumns">
+        b.bottle_id, b.zkpid, b.sb_djid, b.qc_batch, b.qc_level, b.bottle_no,
+        b.open_date, b.expiry_date, b.reagent_id, b.reagent_batch,
+        b.status, b.activate_time, b.stop_time, b.operator_id, b.operator_name,
+        b.remark, b.create_time, b.update_time,
+        COALESCE(NULLIF(p.zwmc, ''), p.zkpmc, '') AS product_name,
+        s.sbmc AS instrument_name,
+        r.sjmc AS reagent_name
+    </sql>
+
+    <select id="selectBottles" resultType="map">
+        SELECT <include refid="bottleColumns"/>
+        FROM qc_bottle b
+        LEFT JOIN sys_zkpd p ON p.zkpid = b.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = b.sb_djid
+        LEFT JOIN qc_reagent r ON r.sjid = b.reagent_id
+        WHERE 1 = 1
+        <if test="zkpid != null">AND b.zkpid = #{zkpid}</if>
+        <if test="status != null and status != ''">AND b.status = #{status}</if>
+        ORDER BY CASE b.status WHEN 'ACTIVE' THEN 0 WHEN 'PENDING' THEN 1 WHEN 'STOPPED' THEN 2 ELSE 3 END,
+                 b.create_time DESC, b.bottle_id DESC
+        LIMIT 500
+    </select>
+
+    <select id="selectBottleDetail" resultType="map">
+        SELECT <include refid="bottleColumns"/>
+        FROM qc_bottle b
+        LEFT JOIN sys_zkpd p ON p.zkpid = b.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = b.sb_djid
+        LEFT JOIN qc_reagent r ON r.sjid = b.reagent_id
+        WHERE b.bottle_id = #{bottleId}
+    </select>
+
+    <update id="markExpiredBottles">
+        UPDATE qc_bottle
+        SET status = 'EXPIRED', update_time = NOW()
+        WHERE status IN ('PENDING', 'ACTIVE')
+          AND expiry_date IS NOT NULL
+          AND expiry_date &lt; CURDATE()
+    </update>
+
+    <update id="closeExpiredBottleVersions">
+        UPDATE qc_lot_version v
+        INNER JOIN qc_bottle b ON b.bottle_id = v.bottle_id
+        SET v.status = 'CLOSED', v.effective_to = NOW(), v.update_time = NOW()
+        WHERE b.status = 'EXPIRED'
+          AND v.status = 'ACTIVE'
+    </update>
+</mapper>

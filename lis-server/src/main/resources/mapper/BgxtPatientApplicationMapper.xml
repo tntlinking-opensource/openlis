@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.BgxtPatientApplicationMapper">
+
+  <select id="selectApplicationList" resultType="java.util.Map">
+    SELECT
+      a.id,
+      a.application_no AS applicationNo,
+      a.visit_type AS visitType,
+      a.id_type AS idType,
+      a.id_number AS idNumber,
+      a.patient_name AS patientName,
+      a.gender,
+      a.age,
+      a.ethnicity,
+      DATE_FORMAT(a.birth_date, '%Y-%m-%d') AS birthDate,
+      a.height,
+      a.weight,
+      a.phone,
+      a.abo_blood AS aboBlood,
+      a.rh_blood AS rhBlood,
+      a.primary_diagnosis AS primaryDiagnosis,
+      a.attention,
+      a.outpatient_no AS outpatientNo,
+      a.inpatient_no AS inpatientNo,
+      DATE_FORMAT(a.application_time, '%Y-%m-%d %H:%i:%s') AS applicationTime,
+      a.status,
+      (SELECT COUNT(*) FROM bgxt_patient_application_item i WHERE i.application_id = a.id) AS itemCount
+    FROM bgxt_patient_application a
+    WHERE 1 = 1
+    <if test="beginDate != null and beginDate != ''">
+      AND a.application_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+    </if>
+    <if test="endDate != null and endDate != ''">
+      AND a.application_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    </if>
+    <if test="keyword != null and keyword != ''">
+      AND (
+        a.application_no LIKE CONCAT('%', #{keyword}, '%')
+        OR a.patient_name LIKE CONCAT('%', #{keyword}, '%')
+        OR a.id_number LIKE CONCAT('%', #{keyword}, '%')
+        OR a.outpatient_no LIKE CONCAT('%', #{keyword}, '%')
+        OR a.inpatient_no LIKE CONCAT('%', #{keyword}, '%')
+      )
+    </if>
+    ORDER BY a.application_time DESC, a.id DESC
+  </select>
+
+  <select id="selectApplicationItems" resultType="java.util.Map">
+    SELECT
+      i.id,
+      i.application_id AS applicationId,
+      i.his_order_item_no AS hisOrderItemNo,
+      i.combo_id AS comboId,
+      i.project_name AS projectName,
+      i.specimen_type AS specimenType,
+      i.urgent,
+      i.project_code AS projectCode,
+      i.status_code AS statusCode,
+      i.category,
+      i.amount,
+      i.print_barcode AS printBarcode
+    FROM bgxt_patient_application_item i
+    WHERE i.application_id = #{applicationId}
+    ORDER BY i.id
+  </select>
+
+  <select id="selectAvailableCombos" resultType="java.util.Map">
+    SELECT
+      z.zhid AS comboId,
+      z.zhmc AS projectName,
+      COALESCE(d.bmsm, CONCAT('标本类型', COALESCE(z.bbzl, ''))) AS specimenType,
+      COALESCE(z.his_xmdm, z.qtdm, CAST(z.zhid AS CHAR)) AS projectCode,
+      COALESCE(z.qtdm, '') AS statusCode,
+      COALESCE(z.zhlx, '未分类') AS category,
+      COALESCE(z.sfbz, 0) AS amount,
+      COALESCE(z.qybz, 1) AS enabled
+    FROM bgxt_xmzh_zb z
+    LEFT JOIN sys_bbzl_dict d ON z.bbzl = d.bm
+    WHERE COALESCE(z.qybz, 1) = 1
+    AND z.his_xmdm COLLATE utf8mb4_unicode_ci IN (
+      SELECT c.his_combo_code COLLATE utf8mb4_unicode_ci
+      FROM lis_interface_combo c
+      JOIN lis_interface_datasource ds ON ds.id = c.source_id
+      WHERE ds.source_name = 'Newtouch HIS'
+    )
+    <if test="category != null and category != ''">
+      AND COALESCE(z.zhlx, '未分类') = #{category}
+    </if>
+    <if test="keyword != null and keyword != ''">
+      AND (
+        z.zhmc LIKE CONCAT('%', #{keyword}, '%')
+        OR z.pym LIKE CONCAT('%', #{keyword}, '%')
+        OR z.his_xmdm LIKE CONCAT('%', #{keyword}, '%')
+        OR z.qtdm LIKE CONCAT('%', #{keyword}, '%')
+      )
+    </if>
+    <if test="excludedIds != null and excludedIds.size() > 0">
+      AND z.zhid NOT IN
+      <foreach collection="excludedIds" item="id" open="(" separator="," close=")">
+        #{id}
+      </foreach>
+    </if>
+    ORDER BY z.zhlx, z.zhid
+  </select>
+
+  <select id="selectComboCategories" resultType="java.util.Map">
+    SELECT DISTINCT COALESCE(zhlx, '未分类') AS value, COALESCE(zhlx, '未分类') AS label
+    FROM bgxt_xmzh_zb
+    WHERE COALESCE(qybz, 1) = 1
+      AND his_xmdm COLLATE utf8mb4_unicode_ci IN (
+        SELECT c.his_combo_code COLLATE utf8mb4_unicode_ci
+        FROM lis_interface_combo c
+        JOIN lis_interface_datasource ds ON ds.id = c.source_id
+        WHERE ds.source_name = 'Newtouch HIS'
+      )
+    ORDER BY value
+  </select>
+
+  <select id="selectCombosByIds" resultType="java.util.Map">
+    SELECT
+      z.zhid AS comboId,
+      z.zhmc AS projectName,
+      COALESCE(d.bmsm, CONCAT('标本类型', COALESCE(z.bbzl, ''))) AS specimenType,
+      COALESCE(z.his_xmdm, z.qtdm, CAST(z.zhid AS CHAR)) AS projectCode,
+      COALESCE(z.qtdm, '') AS statusCode,
+      COALESCE(z.zhlx, '未分类') AS category,
+      COALESCE(z.sfbz, 0) AS amount
+    FROM bgxt_xmzh_zb z
+    LEFT JOIN sys_bbzl_dict d ON z.bbzl = d.bm
+    WHERE z.zhid IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">
+      #{id}
+    </foreach>
+    ORDER BY z.zhid
+  </select>
+
+</mapper>

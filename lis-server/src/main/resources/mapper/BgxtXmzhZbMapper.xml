@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.BgxtXmzhZbMapper">
+
+  <select id="listCombos" resultType="java.util.Map">
+    SELECT t.zhid, t.zhmc, t.pym, t.zhlx, t.bbzl,
+           COALESCE(d.bmsm, CAST(t.bbzl AS CHAR), '') AS bbzlName,
+           t.gzl, t.sfbz, t.qybz, t.bqys, t.yssm, t.hisXmdm, t.hisZhmc
+    FROM (
+      SELECT zhid, zhmc, pym, zhlx, bbzl, gzl, sfbz, qybz, bqys, yssm,
+             his_xmdm AS hisXmdm, his_zhmc AS hisZhmc,
+             ROW_NUMBER() OVER (
+               PARTITION BY COALESCE(zhmc, '')
+               ORDER BY CASE WHEN his_xmdm IS NOT NULL AND his_xmdm != '' THEN 0 ELSE 1 END,
+                        CASE WHEN COALESCE(qybz, 1) = 1 THEN 0 ELSE 1 END,
+                        zhid
+             ) AS rn
+      FROM bgxt_xmzh_zb WHERE 1=1
+      AND COALESCE(zhmc, '') != '停用'
+      <if test="sbDjid != null">
+        AND zhid IN (SELECT zhid FROM bgxt_yqxmzh WHERE sb_djid = #{sbDjid})
+      </if>
+      <if test="keyword != null and keyword != ''">
+        AND (zhmc LIKE CONCAT('%',#{keyword},'%') OR pym LIKE CONCAT('%',#{keyword},'%'))
+      </if>
+      <if test="hisOnly != null and hisOnly">
+        AND his_xmdm COLLATE utf8mb4_unicode_ci IN (
+          SELECT c.his_combo_code COLLATE utf8mb4_unicode_ci
+          FROM lis_interface_combo c
+          JOIN lis_interface_datasource d ON d.id = c.source_id
+          WHERE d.source_name = 'Newtouch HIS'
+        )
+      </if>
+    ) t
+    LEFT JOIN sys_bbzl_dict d ON d.bm = t.bbzl
+    WHERE rn = 1
+    ORDER BY zhid
+  </select>
+
+  <select id="countByHisXmdm" resultType="java.lang.Integer">
+    SELECT COUNT(*) FROM bgxt_xmzh_zb
+    WHERE his_xmdm = #{hisXmdm}
+    <if test="excludeZhid != null and excludeZhid > 0">
+      AND zhid != #{excludeZhid}
+    </if>
+  </select>
+
+  <select id="searchCombos" resultType="java.util.Map">
+    SELECT zhid, zhmc, pym
+    FROM (
+      SELECT zhid, zhmc, pym,
+             ROW_NUMBER() OVER (
+               PARTITION BY COALESCE(zhmc, '')
+               ORDER BY CASE WHEN his_xmdm IS NOT NULL AND his_xmdm != '' THEN 0 ELSE 1 END,
+                        CASE WHEN COALESCE(qybz, 1) = 1 THEN 0 ELSE 1 END,
+                        zhid
+             ) AS rn
+      FROM bgxt_xmzh_zb WHERE 1=1
+      AND COALESCE(zhmc, '') != '停用'
+      <if test="name != null and name != ''">
+        AND (zhmc LIKE CONCAT('%',#{name},'%') OR pym LIKE CONCAT('%',#{name},'%'))
+      </if>
+    ) t
+    WHERE rn = 1
+    ORDER BY zhid LIMIT 50
+  </select>
+
+  <select id="findUnassignedCombos" resultType="java.util.Map">
+    SELECT zhid, zhmc, pym
+    FROM (
+      SELECT zhid, zhmc, pym,
+             ROW_NUMBER() OVER (
+               PARTITION BY COALESCE(zhmc, '')
+               ORDER BY CASE WHEN his_xmdm IS NOT NULL AND his_xmdm != '' THEN 0 ELSE 1 END,
+                        CASE WHEN COALESCE(qybz, 1) = 1 THEN 0 ELSE 1 END,
+                        zhid
+             ) AS rn
+      FROM bgxt_xmzh_zb
+      WHERE zhid NOT IN (SELECT zhid FROM bgxt_yqxmzh WHERE sb_djid = #{sbDjid})
+        AND COALESCE(zhmc, '') != '停用'
+    ) t
+    WHERE rn = 1
+    ORDER BY zhid
+  </select>
+
+</mapper>

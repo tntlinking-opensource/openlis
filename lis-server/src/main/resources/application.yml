@@ -1,0 +1,74 @@
+spring:
+  profiles:
+    # IDE 和直接运行 JAR 时默认使用本机 3307 的 lisdata。
+    # 服务器部署必须显式指定 --spring.profiles.active=prod。
+    active: local
+
+  application:
+    name: lis-open-java
+  
+  # MySQL数据库配置（当前使用）
+#  datasource:
+#    driver-class-name: com.mysql.cj.jdbc.Driver
+#    url: jdbc:mysql://61.172.179.21:3306/lisdata?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+#    username: root
+#    password: xZ_TTSL123
+#
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3307/lisdata?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: root
+
+  # SQL初始化配置
+  sql:
+    init:
+      # The local database is built once with db/local_factory_reset.sql and
+      # db/common_lis_seed.sql. Incremental schema and configuration changes
+      # are stored as separate files under db/migrations and run in filename order.
+      # Keep normal restarts from reinserting demo data.
+      mode: never
+      schema-locations: classpath:schema.sql
+      data-locations: classpath:db/common_lis_seed.sql
+      continue-on-error: true
+
+  # H2数据库配置（已移除）
+  # datasource:
+  #   driver-class-name: org.h2.Driver
+  #   url: jdbc:h2:file:./data/lisdb;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+
+  # SQL Server数据库配置（已移除）
+  # datasource:
+  #   driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  #   url: jdbc:sqlserver://localhost:1433
+
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  mapper-locations: classpath:mapper/*.xml
+  global-config:
+    db-config:
+      id-type: auto
+      # 注意：sys_czydm 表的 sybz 字段：1=使用中，0=停用
+      # 如果使用逻辑删除，应该：logic-delete-value: 0, logic-not-delete-value: 1
+      # 但为了兼容旧系统，暂时不使用逻辑删除，直接查询所有记录
+      # logic-delete-field: sybz
+      # logic-delete-value: 0
+      # logic-not-delete-value: 1
+
+logging:
+  level:
+    com.lis: debug
+    org.springframework.web: info
+
+lis:
+  pdf:
+    browser-path:
+    base-url: http://127.0.0.1:3000/
+    timeout-seconds: 60

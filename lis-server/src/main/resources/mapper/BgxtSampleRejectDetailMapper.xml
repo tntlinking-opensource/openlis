@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.BgxtSampleRejectDetailMapper">
+
+  <select id="selectRejectList" resultType="java.util.Map">
+    SELECT
+      r.id AS rejectId,
+      r.brxx_id AS sampleId,
+      b.syh AS sampleNo,
+      COALESCE(NULLIF(r.test_barcode, ''), x.barcode, b.brxx_tmh, '') AS barcode,
+      COALESCE(b.bgbh, '') AS applicationNo,
+      COALESCE(r.sex, CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END) AS sex,
+      COALESCE(r.age, b.brnl, '') AS age,
+      CASE COALESCE(b.brlb, 0) WHEN 1 THEN '门诊' WHEN 2 THEN '住院' ELSE '其他' END AS patientType,
+      COALESCE(b.brbh, '') AS patientId,
+      COALESCE(r.patient_name, b.brxm, '') AS patientName,
+      COALESCE(NULLIF(r.item_name, ''), b.bgmc, '') AS projectName,
+      COALESCE(NULLIF(r.sample_type, ''), d.bmsm, '其他') AS sampleType,
+      COALESCE(x.collector_name, r.recipient, r.operator_name, '') AS collectorName,
+      DATE_FORMAT(r.create_time, '%Y-%m-%d %H:%i:%s') AS rejectTime,
+      COALESCE(x.unqualified_category, r.class_group, '') AS unqualifiedCategory,
+      COALESCE(x.unqualified_type, '') AS unqualifiedType,
+      COALESCE(x.specific_reason, r.error_reason, '') AS specificReason,
+      COALESCE(x.clinical_notifier, r.recipient, '') AS clinicalNotifier,
+      COALESCE(x.group_name, r.group_name, '') AS groupName,
+      COALESCE(x.photo_name, '') AS photoName,
+      CASE WHEN COALESCE(x.photo_data, '') = '' THEN 0 ELSE 1 END AS hasPhoto,
+      COALESCE(r.notes, '') AS notes,
+      COALESCE(b.syqk, 0) AS urgency
+    FROM bgxt_sample_reject r
+    LEFT JOIN bgxt_sample_reject_detail x ON r.id = x.reject_id
+    LEFT JOIN bgxt_brxx b ON r.brxx_id = b.brxx_id
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    WHERE 1 = 1
+    <if test="beginDate != null and beginDate != ''">
+      AND r.create_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+    </if>
+    <if test="endDate != null and endDate != ''">
+      AND r.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    </if>
+    <if test="keyword != null and keyword != ''">
+      AND (r.test_barcode LIKE CONCAT('%', #{keyword}, '%')
+           OR x.barcode LIKE CONCAT('%', #{keyword}, '%')
+           OR r.patient_name LIKE CONCAT('%', #{keyword}, '%')
+           OR b.brbh LIKE CONCAT('%', #{keyword}, '%'))
+    </if>
+    ORDER BY r.create_time DESC, r.id DESC
+  </select>
+
+  <select id="selectRejectRecord" resultType="java.util.Map">
+    SELECT r.*, x.unqualified_category, x.unqualified_type, x.specific_reason,
+           x.clinical_notifier, x.lab_reason, x.group_name, x.collector_code,
+           x.collector_name, x.handling_measures, x.photo_name, x.photo_data
+    FROM bgxt_sample_reject r
+    LEFT JOIN bgxt_sample_reject_detail x ON r.id = x.reject_id
+    WHERE r.id = #{rejectId}
+    LIMIT 1
+  </select>
+
+  <select id="selectLatestRejectBySampleId" resultType="java.util.Map">
+    SELECT * FROM bgxt_sample_reject
+    WHERE brxx_id = #{sampleId}
+    ORDER BY create_time DESC, id DESC
+    LIMIT 1
+  </select>
+
+  <insert id="upsertRejectDetail">
+    INSERT INTO bgxt_sample_reject_detail (
+      reject_id, brxx_id, barcode, unqualified_category, unqualified_type,
+      specific_reason, clinical_notifier, lab_reason, group_name,
+      collector_code, collector_name, handling_measures, photo_name, photo_data, create_time
+    )
+    VALUES (
+      #{rejectId}, #{brxxId}, #{barcode}, #{unqualifiedCategory}, #{unqualifiedType},
+      #{specificReason}, #{clinicalNotifier}, #{labReason}, #{groupName},
+      #{collectorCode}, #{collectorName}, #{handlingMeasures}, #{photoName}, #{photoData}, NOW()
+    )
+    ON DUPLICATE KEY UPDATE
+      barcode = VALUES(barcode),
+      unqualified_category = VALUES(unqualified_category),
+      unqualified_type = VALUES(unqualified_type),
+      specific_reason = VALUES(specific_reason),
+      clinical_notifier = VALUES(clinical_notifier),
+      lab_reason = VALUES(lab_reason),
+      group_name = VALUES(group_name),
+      collector_code = VALUES(collector_code),
+      collector_name = VALUES(collector_name),
+      handling_measures = VALUES(handling_measures),
+      photo_name = VALUES(photo_name),
+      photo_data = VALUES(photo_data)
+  </insert>
+
+  <select id="selectGroups" resultType="java.util.Map">
+    SELECT g.gzdm AS value, COALESCE(g.gzmc, g.gzdm) AS label
+    FROM sys_gzzd g
+    WHERE COALESCE(g.sybz, 1) = 1
+    ORDER BY g.gzdm
+  </select>
+
+</mapper>

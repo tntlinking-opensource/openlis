@@ -1,0 +1,376 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.BgxtOutpatientSamplingMapper">
+
+  <sql id="samplingListColumns">
+    t.id,
+    t.applicationNo,
+    t.barcode,
+    t.sampleNo,
+    t.patientId,
+    t.visitNo,
+    t.patientName,
+    t.sex,
+    t.age,
+    t.ageUnit,
+    t.deptCode,
+    t.deptName,
+    t.doctorCode,
+    t.doctorName,
+    t.specimenTypeCode,
+    t.specimenType,
+    t.containerType,
+    t.testItems,
+    t.urgency,
+    t.invalidFlag,
+    t.applicationTime,
+    t.sampleStatus,
+    t.collectorCode,
+    t.collectorName,
+    t.samplingTime,
+    t.sampleSite,
+    t.remark
+  </sql>
+
+  <sql id="samplingListInner">
+    SELECT
+      b.brxx_id AS id,
+      b.bgbh AS applicationNo,
+      b.brxx_tmh AS barcode,
+      b.syh AS sampleNo,
+      COALESCE(NULLIF(pa.patient_id, ''), b.brbh) AS patientId,
+      COALESCE(NULLIF(pa.visit_no, ''), b.brbh) AS visitNo,
+      b.brxm AS patientName,
+      CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END AS sex,
+      b.brnl AS age,
+      CASE b.nllx WHEN '1' THEN '岁' WHEN '2' THEN '月' WHEN '3' THEN '天' WHEN '4' THEN '小时'
+           WHEN 'Y' THEN '岁' WHEN 'M' THEN '月' WHEN 'D' THEN '天' ELSE COALESCE(b.nllx, '') END AS ageUnit,
+      b.ksdm AS deptCode,
+      COALESCE(k.ksmc, b.ksdm) AS deptName,
+      b.sjys AS doctorCode,
+      COALESCE(c.czyxm, b.sjys) AS doctorName,
+      CAST(COALESCE(b.bbzl, 1) AS CHAR) AS specimenTypeCode,
+      COALESCE(d.bmsm, '其他') AS specimenType,
+      COALESCE(d.cjyq, '') AS containerType,
+      COALESCE(b.bgmc, '') AS testItems,
+      COALESCE(b.syqk, 0) AS urgency,
+      CASE WHEN COALESCE(b.sfbz, 0) = 1 THEN 1 ELSE 0 END AS invalidFlag,
+      DATE_FORMAT(b.jyrq, '%Y-%m-%d %H:%i:%s') AS applicationTime,
+    CASE
+      WHEN EXISTS (SELECT 1 FROM bgxt_sample_reject jr WHERE jr.brxx_id = b.brxx_id) THEN 9
+      ELSE COALESCE(CASE
+        WHEN COALESCE(b.ybzt, 0) = 3 THEN 7
+        WHEN COALESCE(b.ybzt, 0) = 6 THEN 6
+        WHEN COALESCE(b.ybzt, 0) = 5 THEN 5
+        WHEN COALESCE(b.ybzt, 0) = 4 THEN 4
+        ELSE NULL
+      END,
+      p.process_code,
+      CASE
+        WHEN COALESCE(b.ybzt, 0) = 3 THEN 7
+        WHEN COALESCE(b.ybzt, 0) = 6 THEN 6
+        WHEN COALESCE(b.ybzt, 0) = 5 THEN 5
+        WHEN COALESCE(b.ybzt, 0) = 4 THEN 4
+        WHEN r.id IS NOT NULL THEN 3
+        WHEN COALESCE(o.sample_status, 0) &gt;= 2 THEN 2
+        WHEN COALESCE(o.sample_status, 0) = 1 OR COALESCE(b.ybzt, 0) = 1 THEN 1
+        ELSE 0
+      END)
+    END AS sampleStatus,
+      COALESCE(o.collector_code, cp.operator_code, b.czy) AS collectorCode,
+      COALESCE(o.collector_name, cp.operator_name, cz.czyxm, b.czy) AS collectorName,
+      DATE_FORMAT(COALESCE(o.sampling_time, cp.operate_time, b.czrq), '%Y-%m-%d %H:%i:%s') AS samplingTime,
+      o.sample_site AS sampleSite,
+      o.remark AS remark
+    FROM bgxt_brxx b
+    LEFT JOIN bgxt_patient_application pa
+      ON pa.application_no = CONVERT(b.bgbh USING utf8mb4) COLLATE utf8mb4_general_ci
+    LEFT JOIN bgxt_outpatient_sampling o ON b.brxx_id = o.sample_id
+    LEFT JOIN bgxt_sample_process cp
+      ON cp.brxx_id = b.brxx_id AND cp.process_code = 1
+    LEFT JOIN (
+      SELECT brxx_id, MAX(process_code) AS process_code
+      FROM bgxt_sample_process
+      GROUP BY brxx_id
+    ) p ON p.brxx_id = b.brxx_id
+    LEFT JOIN (
+      SELECT brxx_id, MAX(id) AS receive_id
+      FROM bgxt_sample_receive_record
+      WHERE COALESCE(canceled, 0) = 0
+      GROUP BY brxx_id
+    ) rr ON rr.brxx_id = b.brxx_id
+    LEFT JOIN bgxt_sample_receive_record r ON r.id = rr.receive_id
+    LEFT JOIN sys_kssz k ON CAST(b.ksdm AS CHAR) = CAST(k.ksdm AS CHAR)
+    LEFT JOIN sys_czydm c ON CAST(b.sjys AS CHAR) = CAST(c.czydm AS CHAR)
+    LEFT JOIN sys_czydm cz ON CAST(b.czy AS CHAR) = CAST(cz.czydm AS CHAR)
+    LEFT JOIN sys_bbzl_dict d ON COALESCE(b.bbzl, 0) = d.bm
+    WHERE b.brlb = 1
+      AND b.brxm IS NOT NULL
+      AND TRIM(b.brxm) != ''
+      AND b.brxx_tmh IS NOT NULL
+      AND TRIM(b.brxx_tmh) != ''
+    <if test="_parameter.containsKey('beginDate') and beginDate != null and beginDate != ''">
+      AND b.jyrq &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+    </if>
+    <if test="_parameter.containsKey('endDate') and endDate != null and endDate != ''">
+      AND b.jyrq &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    </if>
+    <if test="_parameter.containsKey('deptCode') and deptCode != null and deptCode != ''">
+      AND b.ksdm = #{deptCode}
+    </if>
+    <if test="_parameter.containsKey('doctorCode') and doctorCode != null and doctorCode != ''">
+      AND b.sjys = #{doctorCode}
+    </if>
+    <if test="_parameter.containsKey('collectorCode') and collectorCode != null and collectorCode != ''">
+      AND COALESCE(o.collector_code, cp.operator_code, b.czy) = #{collectorCode}
+    </if>
+    <if test="_parameter.containsKey('specimenType') and specimenType != null and specimenType != ''">
+      AND CAST(b.bbzl AS CHAR) = #{specimenType}
+    </if>
+    <if test="_parameter.containsKey('patientKeyword') and patientKeyword != null and patientKeyword != ''">
+      AND (CONVERT(b.brxm USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{patientKeyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%')
+           OR CONVERT(COALESCE(NULLIF(pa.patient_id, ''), b.brbh) USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{patientKeyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%')
+           OR CONVERT(COALESCE(NULLIF(pa.visit_no, ''), b.brbh) USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{patientKeyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%'))
+    </if>
+    <if test="_parameter.containsKey('patientId') and patientId != null and patientId != ''">
+      AND COALESCE(NULLIF(pa.patient_id, ''), b.brbh) = #{patientId}
+    </if>
+    <if test="_parameter.containsKey('barcode') and barcode != null and barcode != ''">
+      AND b.brxx_tmh = #{barcode}
+    </if>
+    <if test="!_parameter.containsKey('includeInvalid') or includeInvalid == null or includeInvalid == false">
+      AND COALESCE(b.sfbz, 0) = 0
+    </if>
+  </sql>
+
+  <select id="selectSamplingList" resultType="java.util.Map">
+    SELECT
+    <include refid="samplingListColumns"/>
+    FROM (
+      <include refid="samplingListInner"/>
+    ) t
+    WHERE 1 = 1
+    <if test="sampleStatus != null">
+      AND t.sampleStatus = #{sampleStatus}
+    </if>
+    ORDER BY
+      CASE t.sampleStatus WHEN 0 THEN 0 WHEN 1 THEN 1 ELSE 2 END,
+      t.applicationTime DESC,
+      t.id DESC
+  </select>
+
+  <select id="selectSamplingItems" resultType="java.util.Map">
+    SELECT
+      a.id AS applicationId,
+      a.application_no AS applicationNo,
+      a.patient_name AS patientName,
+      a.gender,
+      a.age,
+      COALESCE(NULLIF(a.patient_id, ''), a.outpatient_no) AS patientId,
+      a.visit_no AS visitNo,
+      a.outpatient_no AS outpatientNo,
+      i.id AS itemId,
+      i.combo_id AS comboId,
+      i.project_name AS projectName,
+      i.specimen_type AS specimenType,
+      i.category,
+      i.amount,
+      i.print_barcode AS printBarcode,
+      DATE_FORMAT(a.application_time, '%Y-%m-%d %H:%i:%s') AS applicationTime
+    FROM bgxt_patient_application a
+    JOIN bgxt_patient_application_item i ON a.id = i.application_id
+    WHERE a.visit_type = '门诊'
+      AND COALESCE(i.print_barcode, 0) = 0
+      AND a.application_time &gt;= CONCAT(#{beginDate}, ' 00:00:00')
+      AND a.application_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+    <if test="keyword != null and keyword != ''">
+      AND (CONVERT(a.patient_name USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%')
+           OR CONVERT(a.application_no USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%')
+           OR CONVERT(a.patient_id USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%')
+           OR CONVERT(a.visit_no USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%')
+           OR CONVERT(a.outpatient_no USING utf8mb4) COLLATE utf8mb4_general_ci
+             LIKE CONCAT('%', CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci, '%'))
+    </if>
+    <if test="patientId != null and patientId != ''">
+      AND COALESCE(NULLIF(a.patient_id, ''), a.outpatient_no) = #{patientId}
+    </if>
+    <if test="specimenType != null and specimenType != ''">
+      AND i.specimen_type = #{specimenType}
+    </if>
+    ORDER BY a.application_time DESC, a.id, i.id
+  </select>
+
+  <select id="selectStatusCounts" resultType="java.util.Map">
+    SELECT t.sampleStatus, COUNT(*) AS total
+    FROM (
+      <include refid="samplingListInner"/>
+    ) t
+    GROUP BY t.sampleStatus
+  </select>
+
+  <select id="selectByBarcode" resultType="java.util.Map">
+    SELECT
+    <include refid="samplingListColumns"/>
+    FROM (
+      <include refid="samplingListInner"/>
+    ) t
+    WHERE CONVERT(t.barcode USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{barcode} USING utf8mb4) COLLATE utf8mb4_general_ci
+    LIMIT 1
+  </select>
+
+  <select id="selectByKeyword" resultType="java.util.Map">
+    SELECT
+    <include refid="samplingListColumns"/>
+    FROM (
+      <include refid="samplingListInner"/>
+    ) t
+    WHERE CONVERT(t.barcode USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci
+       OR CONVERT(t.applicationNo USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci
+       OR CONVERT(t.patientId USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci
+       OR CONVERT(t.visitNo USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci
+       OR CONVERT(t.sampleNo USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci
+       OR CONVERT(t.patientName USING utf8mb4) COLLATE utf8mb4_general_ci =
+          CONVERT(#{keyword} USING utf8mb4) COLLATE utf8mb4_general_ci
+    LIMIT 1
+  </select>
+
+  <select id="selectBySampleId" resultType="java.util.Map">
+    SELECT
+    <include refid="samplingListColumns"/>
+    FROM (
+      <include refid="samplingListInner"/>
+    ) t
+    WHERE t.id = #{sampleId}
+    LIMIT 1
+  </select>
+
+  <select id="selectOrderDetails" resultType="java.util.Map">
+    SELECT
+      i.id AS orderId,
+      COALESCE(i.project_name, '') AS itemName,
+      COALESCE(i.amount, 0) AS amount,
+      COALESCE(
+        NULLIF(i.status_code, ''),
+        CASE WHEN COALESCE(i.print_barcode, 0) = 1 THEN '已采样' ELSE '待采样' END
+      ) AS status
+    FROM bgxt_brxx b
+    JOIN bgxt_patient_application a
+      ON a.application_no COLLATE utf8mb4_unicode_ci = b.bgbh COLLATE utf8mb4_unicode_ci
+    JOIN bgxt_patient_application_item i ON i.application_id = a.id
+    LEFT JOIN bgxt_xmzh_zb z ON z.zhid = i.combo_id
+    WHERE b.brxx_id = #{sampleId}
+      AND (
+        COALESCE(b.bgmc, '') = ''
+        OR FIND_IN_SET(
+          CONVERT(i.project_name USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+          REPLACE(REPLACE(REPLACE(
+            CONVERT(COALESCE(b.bgmc, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+            '、', ','), '；', ','), ';', ',')
+        ) &gt; 0
+        OR FIND_IN_SET(
+          CONVERT(z.zhmc USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+          REPLACE(REPLACE(REPLACE(
+            CONVERT(COALESCE(b.bgmc, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+            '、', ','), '；', ','), ';', ',')
+        ) &gt; 0
+      )
+    ORDER BY i.id
+  </select>
+
+  <select id="selectProcess" resultType="java.util.Map">
+    SELECT
+      y.old_ybzt AS oldStatus,
+      y.new_ybzt AS newStatus,
+      y.czydm AS operatorCode,
+      COALESCE(c.czyxm, y.czydm) AS operatorName,
+      DATE_FORMAT(y.czrq, '%Y-%m-%d %H:%i:%s') AS operateTime
+    FROM sys_ybzt y
+    LEFT JOIN sys_czydm c ON y.czydm = c.czydm
+    WHERE y.brxx_id = #{sampleId}
+    ORDER BY y.czrq DESC
+  </select>
+
+  <select id="selectCollectionStandards" resultType="java.util.Map">
+    SELECT
+      COALESCE(d.bmsm, '其他') AS specimenType,
+      COALESCE(d.cjyq, '') AS collectionRequirement,
+      COALESCE(d.rqlx, '') AS containerType,
+      COALESCE(d.rqdm, '') AS containerCode
+    FROM bgxt_brxx b
+    LEFT JOIN sys_bbzl_dict d ON COALESCE(b.bbzl, 0) = d.bm
+    WHERE b.brxx_id = #{sampleId}
+  </select>
+
+  <select id="selectDepartmentOptions" resultType="java.util.Map">
+    SELECT k.ksdm AS value, COALESCE(k.ksmc, k.ksdm) AS label
+    FROM sys_kssz k
+    WHERE COALESCE(k.sybz, 1) = 1
+    ORDER BY k.ksdm
+  </select>
+
+  <select id="selectDoctorOptions" resultType="java.util.Map">
+    SELECT c.czydm AS value, COALESCE(c.czyxm, c.czydm) AS label
+    FROM sys_czydm c
+    WHERE COALESCE(c.sybz, 1) = 1
+    ORDER BY c.czydm
+  </select>
+
+  <select id="selectCollectorOptions" resultType="java.util.Map">
+    SELECT c.czydm AS value, COALESCE(c.czyxm, c.czydm) AS label
+    FROM sys_czydm c
+    WHERE COALESCE(c.sybz, 1) = 1
+    ORDER BY c.czydm
+  </select>
+
+  <select id="selectSpecimenTypeOptions" resultType="java.util.Map">
+    SELECT CAST(d.bm AS CHAR) AS value, d.bmsm AS label
+    FROM sys_bbzl_dict d
+    ORDER BY d.xssx, d.bm
+  </select>
+
+  <update id="markSampleSampled">
+    UPDATE bgxt_brxx
+    SET ybzt = 1,
+        czy = #{collectorCode},
+        czrq = NOW()
+    WHERE brxx_id = #{sampleId}
+      AND brlb = 1
+      AND COALESCE(sfbz, 0) = 0
+  </update>
+
+  <insert id="upsertSamplingRecord">
+    INSERT INTO bgxt_outpatient_sampling (
+      sample_id, barcode_no, sample_status, collector_code, collector_name,
+      sampling_time, sample_site, last_action, remark, created_at, updated_at
+    )
+    VALUES (
+      #{sampleId}, #{barcodeNo}, #{sampleStatus}, #{collectorCode}, #{collectorName},
+      #{samplingTime}, #{sampleSite}, #{lastAction}, #{remark}, NOW(), NOW()
+    )
+    ON DUPLICATE KEY UPDATE
+      barcode_no = VALUES(barcode_no),
+      sample_status = VALUES(sample_status),
+      collector_code = VALUES(collector_code),
+      collector_name = VALUES(collector_name),
+      sampling_time = VALUES(sampling_time),
+      sample_site = VALUES(sample_site),
+      last_action = VALUES(last_action),
+      remark = VALUES(remark),
+      updated_at = NOW()
+  </insert>
+
+</mapper>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.QcLotChangeItemMapper">
+
+    <select id="selectChangeItems" resultType="map">
+        SELECT i.item_id, i.change_id, i.zkxmid, i.qc_level,
+               i.old_target_bz, i.old_target_bzc, i.new_target_bz, i.new_target_bzc,
+               i.old_zkdz, i.old_zkgz, i.new_zkdz, i.new_zkgz,
+               i.old_batch_mean, i.old_batch_sd, i.new_batch_mean, i.new_batch_sd,
+               i.bias_value, i.allowed_bias, i.pass_flag, i.remark,
+               x.xmid, COALESCE(mx.xmzwmc, j.xmzwmc, '') AS xmmc,
+               COALESCE(mx.xmdw, j.xmdw, '') AS xmdw,
+               x.bz AS current_target_bz, x.bzc AS current_target_bzc,
+               x.zkdz AS current_zkdz, x.zkgz AS current_zkgz
+        FROM qc_lot_change_item i
+        LEFT JOIN zk_nyzkxm x ON x.zkxmid = i.zkxmid
+        LEFT JOIN bgxt_xmzh_mx mx ON CAST(x.xmid AS UNSIGNED) = mx.id
+        LEFT JOIN sys_jyxm_full j ON mx.xmid = j.xmid
+        WHERE i.change_id = #{changeId}
+        ORDER BY i.item_id
+    </select>
+
+    <delete id="deleteByChangeId">
+        DELETE FROM qc_lot_change_item WHERE change_id = #{changeId}
+    </delete>
+</mapper>

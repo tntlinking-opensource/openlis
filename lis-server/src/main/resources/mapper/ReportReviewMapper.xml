@@ -1,0 +1,472 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper SYSTEM "mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.ReportReviewMapper">
+
+  <sql id="reviewBaseFrom">
+    FROM (
+      SELECT ranked.*
+      FROM (
+        SELECT x.*,
+               ROW_NUMBER() OVER (
+                 PARTITION BY x.brxx_id
+                 ORDER BY COALESCE(x.czrq, x.jyrq) DESC, x.brxx_id DESC
+               ) AS row_num
+        FROM bgxt_brxx x
+      ) ranked
+      WHERE ranked.row_num = 1
+    ) b
+    LEFT JOIN (
+      SELECT sb_djid, MAX(sbmc) AS sbmc
+      FROM sys_sbdjb
+      GROUP BY sb_djid
+    ) s ON b.sb_djid = s.sb_djid
+    LEFT JOIN (
+      SELECT CAST(ksdm AS CHAR) AS ksdm_key, MAX(ksmc) AS ksmc
+      FROM sys_kssz
+      GROUP BY CAST(ksdm AS CHAR)
+    ) k ON CAST(b.ksdm AS CHAR) = k.ksdm_key
+    LEFT JOIN bgxt_sample_receive_record r ON r.id = (
+      SELECT MAX(r2.id)
+      FROM bgxt_sample_receive_record r2
+      WHERE r2.brxx_id = b.brxx_id
+    )
+  </sql>
+
+  <sql id="reviewFilters">
+    <where>
+      AND COALESCE(r.canceled, 0) = 0
+      AND b.brxm IS NOT NULL
+      AND TRIM(b.brxm) &lt;&gt; ''
+      AND b.ybzt IN (2, 3, 4, 5, 6)
+      <if test="q.startDate != null and q.startDate != ''">
+        AND DATE(COALESCE(r.receive_time, b.jyrq)) &gt;= #{q.startDate}
+      </if>
+      <if test="q.endDate != null and q.endDate != ''">
+        AND DATE(COALESCE(r.receive_time, b.jyrq)) &lt;= #{q.endDate}
+      </if>
+      <if test="q.patientId != null and q.patientId != ''">
+        AND (b.brbh LIKE CONCAT('%', #{q.patientId}, '%')
+             OR r.patient_id LIKE CONCAT('%', #{q.patientId}, '%'))
+      </if>
+      <if test="q.keyword != null and q.keyword != ''">
+        AND (b.brxm LIKE CONCAT('%', #{q.keyword}, '%')
+             OR b.brxx_tmh LIKE CONCAT('%', #{q.keyword}, '%')
+             OR r.barcode LIKE CONCAT('%', #{q.keyword}, '%'))
+      </if>
+      <if test="q.chargeItem != null and q.chargeItem != ''">
+        AND (r.project_name LIKE CONCAT('%', #{q.chargeItem}, '%')
+             OR EXISTS (
+               SELECT 1 FROM bgxt_his_xm h
+               LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+               WHERE h.brxx_id = b.brxx_id
+                 AND z.zhmc LIKE CONCAT('%', #{q.chargeItem}, '%')
+             ))
+      </if>
+      <if test="q.status == 'pending'">
+        AND b.ybzt = 4
+      </if>
+      <if test="q.status == 'first'">
+        AND b.ybzt IN (2, 5)
+      </if>
+      <if test="q.status == 'final'">
+        AND b.ybzt IN (3, 6)
+      </if>
+      <if test="q.urgentOnly == true">
+        AND (COALESCE(b.syqk, 0) &gt;= 2 OR COALESCE(r.urgency, 0) &gt;= 2)
+      </if>
+      <if test="q.externalOnly == true">
+        AND COALESCE(r.external_flag, 0) = 1
+      </if>
+      <if test="q.criticalOnly == true">
+        AND EXISTS (
+          SELECT 1 FROM bgxt_CriticalValue cv
+          WHERE cv.report_id = b.brxx_id AND cv.cancel_date IS NULL
+        )
+      </if>
+      <if test="q.abnormalOnly == true">
+        AND EXISTS (
+          SELECT 1 FROM bgxt_jyjg jg
+          WHERE jg.brxx_id = b.brxx_id
+            AND (COALESCE(TRIM(jg.gdbj), '') &lt;&gt; ''
+                 OR jg.jyjg LIKE '%↑%' OR jg.jyjg LIKE '%↓%')
+        )
+      </if>
+    </where>
+  </sql>
+
+  <select id="selectReviewSamples" resultType="java.util.Map">
+    SELECT DISTINCT
+      b.brxx_id AS id,
+      COALESCE(NULLIF(b.tjdw, ''), k.ksmc, b.ksdm, '') AS institution,
+      CASE WHEN COALESCE(b.syqk, 0) &gt;= 2 OR COALESCE(r.urgency, 0) &gt;= 2 THEN 1 ELSE 0 END AS urgency,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM bgxt_jyjg jg
+        WHERE jg.brxx_id = b.brxx_id
+          AND (COALESCE(TRIM(jg.gdbj), '') &lt;&gt; ''
+               OR jg.jyjg LIKE '%↑%' OR jg.jyjg LIKE '%↓%')
+      ) THEN 1 ELSE 0 END AS abnormal,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM bgxt_CriticalValue cv
+        WHERE cv.report_id = b.brxx_id AND cv.cancel_date IS NULL
+      ) THEN 1 ELSE 0 END AS critical,
+      b.ybzt AS statusCode,
+      CASE b.ybzt
+        WHEN 0 THEN '待检验'
+        WHEN 1 THEN '待初审'
+        WHEN 2 THEN '初审'
+        WHEN 3 THEN '已复审'
+        WHEN 4 THEN '待初审'
+        WHEN 5 THEN '初审'
+        WHEN 6 THEN '已复审'
+        ELSE '未知'
+      END AS status,
+      b.brxm AS patientName,
+      COALESCE(NULLIF(r.barcode, ''), b.brxx_tmh, '') AS barcode,
+      COALESCE(NULLIF(r.patient_id, ''), b.brbh, '') AS outpatientNo,
+      COALESCE(NULLIF(r.instrument_name, ''), s.sbmc, '') AS instrumentName,
+      COALESCE(NULLIF(b.syh, ''), r.sample_no, '') AS sampleNo,
+      COALESCE(NULLIF(b.brbh, ''), r.patient_id, '') AS patientId,
+      DATE_FORMAT(COALESCE(r.receive_time, b.jyrq), '%Y-%m-%d %H:%i:%s') AS runTime,
+      COALESCE(NULLIF(r.project_name, ''), (
+        SELECT GROUP_CONCAT(DISTINCT z.zhmc ORDER BY z.zhmc SEPARATOR '、')
+        FROM bgxt_his_xm h
+        LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id AND z.zhmc IS NOT NULL
+      ), '') AS testPurpose,
+      COALESCE(NULLIF((
+        SELECT rl.operator_name FROM bgxt_report_review_log rl
+        WHERE rl.brxx_id = b.brxx_id AND rl.review_stage = 'FIRST'
+        ORDER BY rl.review_time DESC, rl.id DESC LIMIT 1
+      ), ''), (
+        SELECT c.czyxm FROM sys_czydm c WHERE c.czydm = b.jyys LIMIT 1
+      ), NULLIF(b.jyys, ''), '') AS firstReviewer,
+      COALESCE(NULLIF((
+        SELECT rl.operator_name FROM bgxt_report_review_log rl
+        WHERE rl.brxx_id = b.brxx_id AND rl.review_stage = 'FINAL'
+        ORDER BY rl.review_time DESC, rl.id DESC LIMIT 1
+      ), ''), (
+        SELECT c.czyxm FROM sys_czydm c WHERE c.czydm = b.shys LIMIT 1
+      ), NULLIF(b.shys, ''), '') AS finalReviewer,
+      DATE_FORMAT(COALESCE((
+        SELECT MAX(rl.review_time) FROM bgxt_report_review_log rl
+        WHERE rl.brxx_id = b.brxx_id AND rl.review_stage = 'FINAL'
+      ), b.shrq), '%Y-%m-%d %H:%i:%s') AS finalReviewDate,
+      COALESCE(r.external_flag, 0) AS externalFlag
+    <include refid="reviewBaseFrom" />
+    <include refid="reviewFilters" />
+    ORDER BY runTime DESC, id DESC
+    LIMIT #{q.limit} OFFSET #{q.offset}
+  </select>
+
+  <select id="selectReviewStatistics" resultType="java.util.Map">
+    SELECT
+      COUNT(DISTINCT b.brxx_id) AS total,
+      COUNT(DISTINCT CASE WHEN EXISTS (
+        SELECT 1 FROM bgxt_jyjg jg
+        WHERE jg.brxx_id = b.brxx_id
+          AND (COALESCE(TRIM(jg.gdbj), '') &lt;&gt; ''
+               OR jg.jyjg LIKE '%↑%' OR jg.jyjg LIKE '%↓%')
+      ) THEN b.brxx_id END) AS abnormalCount,
+      COUNT(DISTINCT CASE WHEN EXISTS (
+        SELECT 1 FROM bgxt_CriticalValue cv
+        WHERE cv.report_id = b.brxx_id AND cv.cancel_date IS NULL
+      ) THEN b.brxx_id END) AS criticalCount,
+      COUNT(DISTINCT CASE WHEN COALESCE(r.external_flag, 0) = 1 THEN b.brxx_id END) AS externalCount
+    <include refid="reviewBaseFrom" />
+    <include refid="reviewFilters" />
+  </select>
+
+  <select id="selectChargeItems" resultType="java.lang.String">
+    SELECT DISTINCT zhmc
+    FROM bgxt_xmzh_zb
+    WHERE zhmc IS NOT NULL AND TRIM(zhmc) &lt;&gt; ''
+    ORDER BY zhmc
+  </select>
+
+  <select id="selectReviewDetail" resultType="java.util.Map">
+    SELECT
+      b.brxx_id AS id,
+      b.brxm AS patientName,
+      CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END AS sex,
+      b.brnl AS age,
+      b.nllx AS ageUnit,
+      CASE b.brlb WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检' WHEN 4 THEN '其他' ELSE '未知' END AS patientType,
+      COALESCE(b.brbh, '') AS patientId,
+      COALESCE(NULLIF(r.patient_id, ''), b.brbh, '') AS outpatientNo,
+      COALESCE(r.id_number, '') AS idCard,
+      COALESCE(r.phone, '') AS phone,
+      COALESCE(NULLIF(r.barcode, ''), b.brxx_tmh, '') AS barcode,
+      COALESCE(NULLIF(b.syh, ''), r.sample_no, '') AS sampleNo,
+      COALESCE(NULLIF(r.instrument_name, ''), s.sbmc, '') AS instrumentName,
+      COALESCE(NULLIF(r.department, ''), k.ksmc, b.ksdm, '') AS department,
+      COALESCE(NULLIF(r.sample_type, ''), d.bmsm, '') AS sampleType,
+      COALESCE(NULLIF(r.project_name, ''), (
+        SELECT GROUP_CONCAT(DISTINCT z.zhmc ORDER BY z.zhmc SEPARATOR '、')
+        FROM bgxt_his_xm h LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id AND z.zhmc IS NOT NULL
+      ), '') AS projectName,
+      DATE_FORMAT(COALESCE(r.receive_time, b.jyrq), '%Y-%m-%d %H:%i:%s') AS runTime,
+      DATE_FORMAT(b.shrq, '%Y-%m-%d %H:%i:%s') AS finalReviewDate,
+      b.ybzt AS statusCode,
+      CASE b.ybzt
+        WHEN 0 THEN '待检验' WHEN 1 THEN '待初审' WHEN 2 THEN '初审'
+        WHEN 3 THEN '已复审' WHEN 4 THEN '待初审' WHEN 5 THEN '初审'
+        WHEN 6 THEN '已复审' ELSE '未知'
+      END AS status,
+      CASE WHEN b.ybzt IN (3, 6) THEN 1 ELSE 0 END AS locked,
+      COALESCE(NULLIF((
+        SELECT rl.operator_name FROM bgxt_report_review_log rl
+        WHERE rl.brxx_id = b.brxx_id AND rl.review_stage = 'FIRST'
+        ORDER BY rl.review_time DESC, rl.id DESC LIMIT 1
+      ), ''), (
+        SELECT c.czyxm FROM sys_czydm c WHERE c.czydm = b.jyys LIMIT 1
+      ), NULLIF(b.jyys, ''), '') AS firstReviewer,
+      COALESCE(NULLIF((
+        SELECT rl.operator_name FROM bgxt_report_review_log rl
+        WHERE rl.brxx_id = b.brxx_id AND rl.review_stage = 'FINAL'
+        ORDER BY rl.review_time DESC, rl.id DESC LIMIT 1
+      ), ''), (
+        SELECT c.czyxm FROM sys_czydm c WHERE c.czydm = b.shys LIMIT 1
+      ), NULLIF(b.shys, ''), '') AS finalReviewer
+    <include refid="reviewBaseFrom" />
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    WHERE b.brxx_id = #{brxxId}
+    LIMIT 1
+  </select>
+
+  <select id="selectReviewResults" resultType="java.util.Map">
+    SELECT
+      jg.id AS id,
+      jg.xmdm AS code,
+      CONVERT(COALESCE(NULLIF(xm.xmzwmc, ''), NULLIF(jg.xmzwmc, ''), jg.xmdm, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS name,
+      CONVERT(COALESCE(xm.xmywmc, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS shortName,
+      COALESCE(jg.jyjg, '') AS result,
+      CONVERT(COALESCE(NULLIF(xm.xmdw, ''), NULLIF(jg.jldw, ''), '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS unit,
+      COALESCE(jg.ckz, '') AS refRange,
+      COALESCE(jg.gdbj, '') AS flag,
+      CASE WHEN EXISTS (
+        SELECT 1 FROM bgxt_CriticalValue cv
+        WHERE cv.report_id = jg.brxx_id
+          AND cv.cancel_date IS NULL
+          AND CAST(cv.xmid AS CHAR) COLLATE utf8mb4_unicode_ci = jg.xmdm COLLATE utf8mb4_unicode_ci
+      ) THEN 1 ELSE 0 END AS critical
+    FROM (
+      SELECT xmdm, MAX(id) AS latest_id
+      FROM bgxt_jyjg
+      WHERE brxx_id = #{brxxId}
+      GROUP BY xmdm
+    ) latest
+    JOIN bgxt_jyjg jg ON jg.id = latest.latest_id
+    LEFT JOIN (
+      SELECT xmdm, MAX(xmzwmc) AS xmzwmc, MAX(xmywmc) AS xmywmc, MAX(pym) AS pym,
+             MAX(xmid) AS xmid, MAX(xmdw) AS xmdw
+      FROM sys_jyxm_full
+      GROUP BY xmdm
+    ) xm ON jg.xmdm COLLATE utf8mb4_unicode_ci = xm.xmdm COLLATE utf8mb4_unicode_ci
+    ORDER BY jg.id
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="countReviewResults" resultType="java.lang.Integer">
+    SELECT COUNT(DISTINCT xmdm)
+    FROM bgxt_jyjg
+    WHERE brxx_id = #{brxxId}
+  </select>
+
+  <select id="countEmptyReviewResults" resultType="java.lang.Integer">
+    SELECT COUNT(*)
+    FROM (
+      SELECT jg.jyjg,
+             ROW_NUMBER() OVER (PARTITION BY jg.xmdm ORDER BY jg.id DESC) AS row_num
+      FROM bgxt_jyjg jg
+      WHERE jg.brxx_id = #{brxxId}
+    ) latest
+    WHERE latest.row_num = 1
+      AND COALESCE(TRIM(latest.jyjg), '') = ''
+  </select>
+
+  <select id="selectReviewProcess" resultType="java.util.Map">
+    SELECT CONVERT('标本接收' USING utf8mb4) COLLATE utf8mb4_unicode_ci AS stageName,
+           CONVERT(DATE_FORMAT(r.receive_time, '%Y-%m-%d %H:%i:%s') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS eventTime,
+           CONVERT(COALESCE(NULLIF(r.receiver_name, ''), r.receiver_code, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS operatorName,
+           CONVERT(CONCAT('标本已接收', CASE WHEN COALESCE(r.external_flag, 0) = 1 THEN '（外检）' ELSE '' END) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS description
+    FROM bgxt_sample_receive_record r
+    WHERE r.brxx_id = #{brxxId}
+    UNION ALL
+    SELECT CONVERT(CASE y.new_ybzt
+             WHEN 0 THEN '样本登记' WHEN 1 THEN '等待初审' WHEN 2 THEN '完成初审'
+             WHEN 3 THEN '报告已复审' WHEN 4 THEN '完成检验' WHEN 5 THEN '完成初审'
+             WHEN 6 THEN '完成复审' ELSE '状态变更'
+           END USING utf8mb4) COLLATE utf8mb4_unicode_ci AS stageName,
+           CONVERT(DATE_FORMAT(y.czrq, '%Y-%m-%d %H:%i:%s') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS eventTime,
+           CONVERT(COALESCE(NULLIF(c.czyxm, ''), y.czydm, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS operatorName,
+           CONVERT(CONCAT('状态由 ', COALESCE(y.old_ybzt, 0), ' 更新为 ', COALESCE(y.new_ybzt, 0)) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS description
+    FROM sys_ybzt y
+    LEFT JOIN sys_czydm c ON y.czydm = c.czydm
+    WHERE y.brxx_id = #{brxxId}
+    UNION ALL
+    SELECT CONVERT(CASE rl.review_stage WHEN 'FIRST' THEN '完成初审' WHEN 'FINAL' THEN '完成复审' ELSE '报告审核' END USING utf8mb4) COLLATE utf8mb4_unicode_ci AS stageName,
+           CONVERT(DATE_FORMAT(rl.review_time, '%Y-%m-%d %H:%i:%s') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS eventTime,
+           CONVERT(COALESCE(NULLIF(rl.operator_name, ''), rl.operator_code, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS operatorName,
+           CONVERT(COALESCE(NULLIF(rl.remark, ''), CASE rl.review_stage WHEN 'FIRST' THEN '初审完成，等待复审' ELSE '复审完成，报告已锁定' END) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS description
+    FROM bgxt_report_review_log rl
+    WHERE rl.brxx_id = #{brxxId}
+    ORDER BY eventTime ASC
+  </select>
+
+  <select id="selectPatientHistoryReports" resultType="java.util.Map">
+    SELECT
+      b.brxx_id AS id,
+      CASE WHEN b.brxx_id = #{currentId} THEN 1 ELSE 0 END AS currentReport,
+      COALESCE(NULLIF(b.tjdw, ''), k.ksmc, b.ksdm, '') AS institution,
+      COALESCE(NULLIF(b.brbh, ''), r.patient_id, '') AS patientNo,
+      COALESCE(NULLIF(b.bgbh, ''), NULLIF(r.barcode, ''), CAST(b.brxx_id AS CHAR)) AS reportNo,
+      COALESCE(NULLIF(r.barcode, ''), b.brxx_tmh, '') AS barcode,
+      COALESCE(NULLIF(b.syh, ''), r.sample_no, '') AS sampleNo,
+      COALESCE(r.external_flag, 0) AS externalFlag,
+      COALESCE(NULLIF(r.instrument_name, ''), s.sbmc, '') AS instrumentName,
+      COALESCE(NULLIF(r.sample_type, ''), d.bmsm, '') AS sampleType,
+      COALESCE(NULLIF(r.patient_type, ''), CASE b.brlb
+        WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检' WHEN 4 THEN '其他' ELSE '未知'
+      END) AS patientType,
+      COALESCE(NULLIF(r.department, ''), k.ksmc, b.ksdm, '') AS department,
+      COALESCE(NULLIF(r.project_name, ''), (
+        SELECT GROUP_CONCAT(DISTINCT z.zhmc ORDER BY z.zhmc SEPARATOR '、')
+        FROM bgxt_his_xm h
+        LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id AND z.zhmc IS NOT NULL
+      ), '') AS projectName,
+      DATE_FORMAT(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq), '%Y-%m-%d %H:%i:%s') AS testTime,
+      DATE_FORMAT(COALESCE(b.bgrq, b.shrq, b.jyrq, r.receive_time), '%Y-%m-%d %H:%i:%s') AS reportTime,
+      b.ybzt AS statusCode,
+      CASE b.ybzt
+        WHEN 0 THEN '待检验' WHEN 1 THEN '待初审' WHEN 2 THEN '初审'
+        WHEN 3 THEN '已复审' WHEN 4 THEN '待初审' WHEN 5 THEN '初审'
+        WHEN 6 THEN '已复审' ELSE '未知'
+      END AS status,
+      COALESCE(jgc.resultCount, 0) AS resultCount,
+      COALESCE(jgc.abnormalCount, 0) AS abnormalCount,
+      COALESCE(cc.criticalCount, 0) AS criticalCount
+    FROM bgxt_brxx b
+    LEFT JOIN bgxt_sample_receive_record r ON r.brxx_id = b.brxx_id
+    LEFT JOIN (
+      SELECT sb_djid, MAX(sbmc) AS sbmc
+      FROM sys_sbdjb
+      GROUP BY sb_djid
+    ) s ON b.sb_djid = s.sb_djid
+    LEFT JOIN (
+      SELECT CAST(ksdm AS CHAR) AS ksdm_key, MAX(ksmc) AS ksmc
+      FROM sys_kssz
+      GROUP BY CAST(ksdm AS CHAR)
+    ) k ON CAST(b.ksdm AS CHAR) = k.ksdm_key
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    LEFT JOIN (
+      SELECT brxx_id,
+             COUNT(DISTINCT xmdm) AS resultCount,
+             COUNT(DISTINCT CASE
+               WHEN COALESCE(TRIM(gdbj), '') != ''
+                 OR jyjg LIKE '%↑%'
+                 OR jyjg LIKE '%↓%'
+               THEN xmdm END) AS abnormalCount
+      FROM bgxt_jyjg
+      GROUP BY brxx_id
+    ) jgc ON jgc.brxx_id = b.brxx_id
+    LEFT JOIN (
+      SELECT report_id, COUNT(DISTINCT xmid) AS criticalCount
+      FROM bgxt_CriticalValue
+      WHERE cancel_date IS NULL
+      GROUP BY report_id
+    ) cc ON cc.report_id = b.brxx_id
+    <where>
+      AND COALESCE(r.canceled, 0) = 0
+      AND (
+        b.brxx_id = #{currentId}
+        OR (
+          #{idCard} != '' AND (b.zjhm = #{idCard} OR r.id_number = #{idCard})
+        )
+        OR (
+          #{identity} != '' AND (b.brbh = #{identity} OR r.patient_id = #{identity})
+        )
+      )
+    </where>
+    ORDER BY COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq) DESC, b.brxx_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectPatientHistoryResults" resultType="java.util.Map">
+    SELECT
+      latest.brxx_id AS reportId,
+      latest.xmdm AS code,
+      CONVERT(COALESCE(NULLIF(xm.xmzwmc, ''), NULLIF(latest.xmzwmc, ''), latest.xmdm, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS name,
+      CONVERT(COALESCE(xm.xmywmc, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS shortName,
+      CONVERT(COALESCE(latest.jyjg, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS result,
+      CONVERT(COALESCE(NULLIF(xm.xmdw, ''), NULLIF(latest.jldw, ''), '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS unit,
+      CONVERT(COALESCE(latest.ckz, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS refRange,
+      CONVERT(COALESCE(latest.gdbj, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS flag,
+      CASE WHEN cv.xmdm_key IS NULL THEN 0 ELSE 1 END AS critical,
+      DATE_FORMAT(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq), '%Y-%m-%d') AS reportDate,
+      DATE_FORMAT(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq), '%Y-%m-%d %H:%i:%s') AS testTime
+    FROM (
+      SELECT jg.*,
+             ROW_NUMBER() OVER (
+               PARTITION BY jg.brxx_id, jg.xmdm
+               ORDER BY jg.id DESC
+             ) AS row_num
+      FROM bgxt_jyjg jg
+      WHERE jg.brxx_id IN
+      <foreach collection="brxxIds" item="id" open="(" separator="," close=")">
+        #{id}
+      </foreach>
+    ) latest
+    JOIN bgxt_brxx b ON b.brxx_id = latest.brxx_id
+    LEFT JOIN bgxt_sample_receive_record r ON r.brxx_id = b.brxx_id
+    LEFT JOIN (
+      SELECT xmdm, MAX(xmzwmc) AS xmzwmc, MAX(xmywmc) AS xmywmc, MAX(pym) AS pym,
+             MAX(xmid) AS xmid, MAX(xmdw) AS xmdw
+      FROM sys_jyxm_full
+      GROUP BY xmdm
+    ) xm ON latest.xmdm COLLATE utf8mb4_unicode_ci = xm.xmdm COLLATE utf8mb4_unicode_ci
+    LEFT JOIN (
+      SELECT DISTINCT report_id, CAST(xmid AS CHAR) AS xmdm_key
+      FROM bgxt_CriticalValue
+      WHERE cancel_date IS NULL
+    ) cv ON cv.report_id = latest.brxx_id
+         AND cv.xmdm_key COLLATE utf8mb4_unicode_ci = latest.xmdm COLLATE utf8mb4_unicode_ci
+    WHERE latest.row_num = 1
+    ORDER BY COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq) DESC, latest.id ASC
+  </select>
+
+  <select id="selectReviewLogs" resultType="java.util.Map">
+    SELECT rl.id,
+           CASE rl.review_stage WHEN 'FIRST' THEN '初审' WHEN 'FINAL' THEN '复审' ELSE rl.review_stage END AS stage,
+           rl.operator_code AS operatorCode,
+           rl.operator_name AS operatorName,
+           rl.old_status AS oldStatus,
+           rl.new_status AS newStatus,
+           rl.remark,
+           DATE_FORMAT(rl.review_time, '%Y-%m-%d %H:%i:%s') AS reviewTime
+    FROM bgxt_report_review_log rl
+    WHERE rl.brxx_id = #{brxxId}
+    ORDER BY rl.review_time DESC, rl.id DESC
+  </select>
+
+  <insert id="insertReviewLog">
+    INSERT INTO bgxt_report_review_log
+      (brxx_id, review_stage, operator_code, operator_name, old_status, new_status, remark, review_time)
+    VALUES
+      (#{brxxId}, #{stage}, #{operatorCode}, #{operatorName}, #{oldStatus}, #{newStatus}, #{remark}, NOW())
+  </insert>
+
+  <update id="updateFirstReview">
+    UPDATE bgxt_brxx
+    SET ybzt = 5, jyys = #{operatorCode}
+    WHERE brxx_id = #{brxxId} AND ybzt IN (1, 4)
+  </update>
+
+  <update id="updateFinalReview">
+    UPDATE bgxt_brxx
+    SET ybzt = 6, shys = #{operatorCode}, shrq = NOW()
+    WHERE brxx_id = #{brxxId} AND ybzt = 5
+  </update>
+
+</mapper>

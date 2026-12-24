@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.QcLotChangeMapper">
+
+    <sql id="changeColumns">
+        c.change_id, c.change_no, c.change_type, c.zkpid, c.sb_djid,
+        c.old_qc_batch, c.new_qc_batch, c.old_qc_level, c.new_qc_level,
+        c.old_qc_qyrq, c.new_qc_qyrq, c.old_qc_sxrq, c.new_qc_sxrq,
+        c.old_bottle_no, c.new_bottle_no, c.old_reagent_id, c.new_reagent_id,
+        c.old_reagent_batch, c.new_reagent_batch, c.change_reason, c.change_reason_desc,
+        c.plan_time, c.change_time, c.operator_id, c.operator_name,
+        c.reviewer_id, c.reviewer_name, c.review_time, c.status,
+        c.conclusion, c.conclusion_remark, c.attachment_url, c.remark,
+        c.create_time, c.update_time,
+        COALESCE(NULLIF(p.zwmc, ''), p.zkpmc, '') AS product_name,
+        p.ph AS current_qc_batch, p.sb_djid AS current_instrument_id,
+        s.sbmc AS instrument_name,
+        r.sjmc AS old_reagent_name, nr.sjmc AS new_reagent_name
+    </sql>
+
+    <select id="selectChangeList" resultType="map">
+        SELECT <include refid="changeColumns"/>
+        FROM qc_lot_change c
+        LEFT JOIN sys_zkpd p ON p.zkpid = c.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = c.sb_djid
+        LEFT JOIN qc_reagent r ON r.sjid = c.old_reagent_id
+        LEFT JOIN qc_reagent nr ON nr.sjid = c.new_reagent_id
+        WHERE 1 = 1
+        <if test="zkpid != null">AND c.zkpid = #{zkpid}</if>
+        <if test="status != null and status != ''">AND c.status = #{status}</if>
+        <if test="keyword != null and keyword != ''">
+            AND (c.change_no LIKE CONCAT('%', #{keyword}, '%')
+                 OR c.new_qc_batch LIKE CONCAT('%', #{keyword}, '%')
+                 OR c.old_qc_batch LIKE CONCAT('%', #{keyword}, '%')
+                 OR p.zwmc LIKE CONCAT('%', #{keyword}, '%')
+                 OR p.zkpmc LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        ORDER BY c.change_id DESC
+        LIMIT 500
+    </select>
+
+    <select id="selectChangeDetail" resultType="map">
+        SELECT <include refid="changeColumns"/>
+        FROM qc_lot_change c
+        LEFT JOIN sys_zkpd p ON p.zkpid = c.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = c.sb_djid
+        LEFT JOIN qc_reagent r ON r.sjid = c.old_reagent_id
+        LEFT JOIN qc_reagent nr ON nr.sjid = c.new_reagent_id
+        WHERE c.change_id = #{changeId}
+    </select>
+</mapper>

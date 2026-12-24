@@ -1,0 +1,369 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper SYSTEM "mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.DoctorReportMapper">
+
+  <sql id="patientJoinedFrom">
+    FROM bgxt_brxx b
+    LEFT JOIN bgxt_sample_receive_record r ON r.id = (
+      SELECT MAX(r2.id)
+      FROM bgxt_sample_receive_record r2
+      WHERE r2.brxx_id = b.brxx_id
+    )
+    LEFT JOIN sys_kssz k ON CAST(b.ksdm AS CHAR) = CAST(k.ksdm AS CHAR)
+    LEFT JOIN sys_sbdjb s ON b.sb_djid = s.sb_djid
+    LEFT JOIN bgxt_patient_application pa
+      ON CONVERT(pa.application_no USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+         CONVERT(b.bgbh USING utf8mb4) COLLATE utf8mb4_unicode_ci
+  </sql>
+
+  <sql id="patientKeyExpression">
+    COALESCE(
+      CASE
+        WHEN CHAR_LENGTH(
+          REPLACE(
+            TRIM(COALESCE(
+              NULLIF(CONVERT(r.id_number USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                     CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+              NULLIF(CONVERT(b.zjhm USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                     CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+              CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci
+            )),
+            ' ',
+            ''
+          )
+        ) &gt;= 6
+        THEN CONCAT(
+          'ID:',
+          UPPER(REPLACE(TRIM(COALESCE(
+            NULLIF(CONVERT(r.id_number USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                   CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+            NULLIF(CONVERT(b.zjhm USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                   CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+            CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci
+          )), ' ', ''))
+        )
+        ELSE NULL
+      END,
+      CONCAT(
+        'PID:',
+        NULLIF(
+          TRIM(
+            COALESCE(
+              NULLIF(CONVERT(pa.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                     CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+              NULLIF(CONVERT(r.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                     CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+              NULLIF(CONVERT(b.brbh USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                     CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci)
+            )
+          ),
+          CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        )
+      ),
+      CONCAT('BR:', b.brxx_id)
+    )
+  </sql>
+
+  <sql id="patientFilters">
+    <where>
+      AND COALESCE(r.canceled, 0) = 0
+      AND b.brxm IS NOT NULL
+      AND TRIM(b.brxm) != ''
+      <if test="q.startDate != null and q.startDate != ''">
+        AND DATE(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq)) &gt;= #{q.startDate}
+      </if>
+      <if test="q.endDate != null and q.endDate != ''">
+        AND DATE(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq)) &lt;= #{q.endDate}
+      </if>
+      <if test="q.keyword != null and q.keyword != ''">
+        AND (
+          CONVERT(COALESCE(NULLIF(r.patient_name, ''), b.brxm, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(CONCAT('%', #{q.keyword}, '%') USING utf8mb4) COLLATE utf8mb4_unicode_ci
+          OR CONVERT(COALESCE(NULLIF(r.patient_id, ''), b.brbh, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(CONCAT('%', #{q.keyword}, '%') USING utf8mb4) COLLATE utf8mb4_unicode_ci
+          OR CONVERT(COALESCE(NULLIF(r.id_number, ''), b.zjhm, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(CONCAT('%', #{q.keyword}, '%') USING utf8mb4) COLLATE utf8mb4_unicode_ci
+          OR CONVERT(COALESCE(NULLIF(r.barcode, ''), b.brxx_tmh, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci LIKE CONVERT(CONCAT('%', #{q.keyword}, '%') USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        )
+      </if>
+      <if test="q.department != null and q.department != ''">
+        AND CONVERT(COALESCE(NULLIF(r.department, ''), NULLIF(k.ksmc, ''), b.ksdm, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(#{q.department} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      </if>
+      <if test="q.patientType != null and q.patientType != ''">
+        AND COALESCE(
+          NULLIF(r.patient_type, ''),
+          CASE b.brlb WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检' WHEN 4 THEN '其他' ELSE '' END
+        ) COLLATE utf8mb4_unicode_ci = CONVERT(#{q.patientType} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      </if>
+      <if test="q.reviewStatus == 'reviewed'">
+        AND b.ybzt IN (3, 6)
+      </if>
+      <if test="q.reviewStatus == 'unreviewed'">
+        AND (b.ybzt IS NULL OR b.ybzt NOT IN (3, 6))
+      </if>
+    </where>
+  </sql>
+
+  <select id="selectPatients" resultType="java.util.Map">
+    SELECT p.*
+    FROM (
+      SELECT
+        <include refid="patientKeyExpression" /> AS patientKey,
+        COALESCE(NULLIF(r.patient_name, ''), b.brxm, '') AS patientName,
+        COALESCE(
+          NULLIF(r.sex, ''),
+          CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END
+        ) AS sex,
+        COALESCE(NULLIF(r.age, ''), b.brnl, '') AS age,
+        b.nllx AS ageUnit,
+        COALESCE(
+          NULLIF(r.patient_type, ''),
+          CASE b.brlb WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检' WHEN 4 THEN '其他' ELSE '未知' END
+        ) AS patientType,
+        COALESCE(
+          NULLIF(CONVERT(pa.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                 CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+          NULLIF(CONVERT(r.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+                 CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+          CONVERT(b.brbh USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+          CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        ) AS patientNo,
+        COALESCE(NULLIF(r.id_number, ''), b.zjhm, '') AS idCard,
+        COALESCE(r.phone, b.lxfs, '') AS phone,
+        COALESCE(NULLIF(r.department, ''), NULLIF(k.ksmc, ''), b.ksdm, '') AS department,
+        COALESCE(r.bed_number, b.brch, '') AS bedNumber,
+        COALESCE(NULLIF(r.project_name, ''), (
+          SELECT GROUP_CONCAT(DISTINCT z.zhmc ORDER BY z.zhmc SEPARATOR '、')
+          FROM bgxt_his_xm h
+          LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+          WHERE h.brxx_id = b.brxx_id AND z.zhmc IS NOT NULL
+        ), '') AS projectName,
+        DATE_FORMAT(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq), '%Y-%m-%d %H:%i:%s') AS latestReportTime,
+        b.brxx_id AS latestReportId,
+        b.ybzt AS latestStatusCode,
+        CASE
+          WHEN b.ybzt IN (3, 6) THEN '已复审'
+          WHEN b.ybzt IN (2, 5) THEN '初审'
+          WHEN b.ybzt IN (1, 4) THEN '待初审'
+          WHEN b.ybzt = 0 THEN '检验中'
+          ELSE '未知'
+        END AS latestStatus,
+        COUNT(*) OVER (PARTITION BY <include refid="patientKeyExpression" />) AS reportCount,
+        SUM(CASE WHEN b.ybzt IN (3, 6) THEN 1 ELSE 0 END)
+          OVER (PARTITION BY <include refid="patientKeyExpression" />) AS reviewedCount,
+        ROW_NUMBER() OVER (
+          PARTITION BY <include refid="patientKeyExpression" />
+          ORDER BY COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq) DESC, b.brxx_id DESC
+        ) AS rowNum
+      <include refid="patientJoinedFrom" />
+      <include refid="patientFilters" />
+    ) p
+    WHERE p.rowNum = 1
+    ORDER BY p.latestReportTime DESC, p.latestReportId DESC
+    LIMIT #{q.limit} OFFSET #{q.offset}
+  </select>
+
+  <select id="countPatients" resultType="java.lang.Integer">
+    SELECT COUNT(DISTINCT <include refid="patientKeyExpression" />)
+    <include refid="patientJoinedFrom" />
+    <include refid="patientFilters" />
+  </select>
+
+  <select id="selectPatientReports" resultType="java.util.Map">
+    SELECT
+      b.brxx_id AS id,
+      COALESCE(NULLIF(r.patient_name, ''), b.brxm, '') AS patientName,
+      COALESCE(
+        NULLIF(r.sex, ''),
+        CASE b.brxb WHEN 1 THEN '男' WHEN 2 THEN '女' ELSE '' END
+      ) AS sex,
+      COALESCE(NULLIF(r.age, ''), b.brnl, '') AS age,
+      b.nllx AS ageUnit,
+      COALESCE(
+        NULLIF(r.patient_type, ''),
+        CASE b.brlb WHEN 1 THEN '门诊' WHEN 2 THEN '住院' WHEN 3 THEN '体检' WHEN 4 THEN '其他' ELSE '未知' END
+      ) AS patientType,
+      COALESCE(
+        NULLIF(CONVERT(pa.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+               CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+        NULLIF(CONVERT(r.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+               CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci),
+        CONVERT(b.brbh USING utf8mb4) COLLATE utf8mb4_unicode_ci,
+        CONVERT('' USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      ) AS patientNo,
+      COALESCE(NULLIF(r.id_number, ''), b.zjhm, '') AS idCard,
+      COALESCE(NULLIF(r.barcode, ''), b.brxx_tmh, '') AS barcode,
+      COALESCE(NULLIF(b.syh, ''), r.sample_no, '') AS sampleNo,
+      COALESCE(NULLIF(b.bgbh, ''), '') AS applicationNo,
+      COALESCE((
+        SELECT GROUP_CONCAT(DISTINCT o.his_order_item_no ORDER BY o.his_order_item_no SEPARATOR ',')
+        FROM lis_interface_order_combo o
+        JOIN bgxt_his_xm h ON h.brxx_id = b.brxx_id
+          AND h.zhid = o.lis_combo_id
+          AND COALESCE(h.zfbz, 0) = 0
+        WHERE CONVERT(o.his_order_no USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+              CONVERT(b.bgbh USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      ), '') AS orderItemNos,
+      COALESCE(NULLIF(b.bgbh, ''), NULLIF(r.barcode, ''), CAST(b.brxx_id AS CHAR)) AS reportNo,
+      COALESCE(NULLIF(r.project_name, ''), (
+        SELECT GROUP_CONCAT(DISTINCT z.zhmc ORDER BY z.zhmc SEPARATOR '、')
+        FROM bgxt_his_xm h
+        LEFT JOIN bgxt_xmzh_zb z ON h.zhid = z.zhid
+        WHERE h.brxx_id = b.brxx_id AND z.zhmc IS NOT NULL
+      ), '') AS projectName,
+      COALESCE(NULLIF(r.department, ''), NULLIF(k.ksmc, ''), b.ksdm, '') AS department,
+      COALESCE(NULLIF(r.instrument_name, ''), s.sbmc, '') AS instrumentName,
+      COALESCE(NULLIF(r.sample_type, ''), d.bmsm, '') AS sampleType,
+      DATE_FORMAT(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq), '%Y-%m-%d %H:%i:%s') AS testTime,
+      DATE_FORMAT(COALESCE(b.bgrq, b.shrq, r.receive_time, b.jyrq, b.czrq), '%Y-%m-%d %H:%i:%s') AS reportTime,
+      b.ybzt AS statusCode,
+      CASE
+        WHEN b.ybzt IN (3, 6) THEN '已复审'
+        WHEN b.ybzt IN (2, 5) THEN '初审'
+        WHEN b.ybzt IN (1, 4) THEN '待初审'
+        WHEN b.ybzt = 0 THEN '检验中'
+        ELSE '未知'
+      END AS status,
+      CASE WHEN b.ybzt IN (3, 6) THEN 1 ELSE 0 END AS reviewed,
+      COALESCE(jgc.resultCount, 0) AS resultCount,
+      COALESCE(jgc.abnormalCount, 0) AS abnormalCount,
+      COALESCE(cc.criticalCount, 0) AS criticalCount
+    <include refid="patientJoinedFrom" />
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    LEFT JOIN (
+      SELECT brxx_id,
+             COUNT(DISTINCT xmdm) AS resultCount,
+             COUNT(DISTINCT CASE
+               WHEN COALESCE(TRIM(gdbj), '') != '' OR jyjg LIKE '%↑%' OR jyjg LIKE '%↓%'
+               THEN xmdm END) AS abnormalCount
+      FROM bgxt_jyjg
+      GROUP BY brxx_id
+    ) jgc ON jgc.brxx_id = b.brxx_id
+    LEFT JOIN (
+      SELECT report_id, COUNT(DISTINCT xmid) AS criticalCount
+      FROM bgxt_CriticalValue
+      WHERE cancel_date IS NULL
+      GROUP BY report_id
+    ) cc ON cc.report_id = b.brxx_id
+    WHERE CONVERT(<include refid="patientKeyExpression" /> USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        = CONVERT(#{q.patientKey} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      <if test="q.startDate != null and q.startDate != ''">
+        AND DATE(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq)) &gt;= #{q.startDate}
+      </if>
+      <if test="q.endDate != null and q.endDate != ''">
+        AND DATE(COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq)) &lt;= #{q.endDate}
+      </if>
+      <if test="q.reviewStatus == 'reviewed'">
+        AND b.ybzt IN (3, 6)
+      </if>
+      <if test="q.reviewStatus == 'unreviewed'">
+        AND (b.ybzt IS NULL OR b.ybzt NOT IN (3, 6))
+      </if>
+    ORDER BY COALESCE(r.receive_time, b.jyrq, b.czrq, b.bgrq, b.shrq) DESC, b.brxx_id DESC
+  </select>
+
+  <select id="selectDepartments" resultType="java.lang.String">
+    SELECT DISTINCT ksmc
+    FROM sys_kssz
+    WHERE ksmc IS NOT NULL AND TRIM(ksmc) &lt;&gt; ''
+    ORDER BY ksmc
+  </select>
+
+  <select id="selectHisReportByOrderItem" resultType="java.util.Map">
+    SELECT
+      b.brxx_id AS id,
+      COALESCE(NULLIF(b.bgbh, ''), CONCAT('R', b.brxx_id)) AS reportNo,
+      o.his_order_no AS applicationNo,
+      o.his_order_item_no AS orderItemNo,
+      o.his_combo_code AS comboCode,
+      o.his_combo_name AS comboName,
+      COALESCE(NULLIF(a.patient_id, ''), NULLIF(r.patient_id, ''), NULLIF(o.patient_id, ''),
+               NULLIF(b.brbh, ''), NULLIF(a.outpatient_no, ''), NULLIF(a.inpatient_no, '')) AS patientNo,
+      COALESCE(NULLIF(o.patient_name, ''), NULLIF(b.brxm, ''), NULLIF(a.patient_name, '')) AS patientName,
+      CASE COALESCE(NULLIF(o.gender, ''), CAST(b.brxb AS CHAR))
+        WHEN '1' THEN '男'
+        WHEN '2' THEN '女'
+        WHEN '男' THEN '男'
+        WHEN '女' THEN '女'
+        ELSE COALESCE(NULLIF(o.gender, ''), '')
+      END AS sex,
+      COALESCE(NULLIF(o.age, ''), NULLIF(b.brnl, ''), NULLIF(a.age, '')) AS age,
+      COALESCE(NULLIF(o.age_unit, ''), NULLIF(b.nllx, ''), '') AS ageUnit,
+      COALESCE(NULLIF(o.visit_type, ''), NULLIF(a.visit_type, ''), '') AS patientType,
+      COALESCE(NULLIF(a.patient_id, ''), NULLIF(r.patient_id, ''), NULLIF(o.patient_id, ''),
+               NULLIF(b.brbh, '')) AS outpatientNo,
+      COALESCE(NULLIF(r.barcode, ''), NULLIF(b.brxx_tmh, ''), '') AS barcode,
+      COALESCE(NULLIF(b.syh, ''), NULLIF(r.sample_no, ''), '') AS sampleNo,
+      COALESCE(NULLIF(r.project_name, ''), NULLIF(o.his_combo_name, '')) AS projectName,
+      COALESCE(NULLIF(r.department, ''), NULLIF(k.ksmc, ''), b.ksdm, '') AS department,
+      COALESCE(NULLIF(r.instrument_name, ''), NULLIF(s.sbmc, '')) AS instrumentName,
+      COALESCE(NULLIF(r.sample_type, ''), NULLIF(d.bmsm, '')) AS sampleType,
+      DATE_FORMAT(COALESCE(b.jyrq, r.receive_time, o.application_time), '%Y-%m-%d %H:%i:%s') AS testTime,
+      DATE_FORMAT(COALESCE(b.shrq, b.bgrq, r.receive_time), '%Y-%m-%d %H:%i:%s') AS reportTime,
+      b.ybzt AS statusCode,
+      CASE
+        WHEN b.ybzt IN (3, 6) THEN '已复审'
+        WHEN b.ybzt IN (2, 5) THEN '初审'
+        WHEN b.ybzt IN (1, 4) THEN '待初审'
+        WHEN b.ybzt = 0 THEN '检验中'
+        ELSE '未知'
+      END AS status,
+      CASE WHEN b.ybzt IN (3, 6) THEN 1 ELSE 0 END AS reviewed
+    FROM lis_interface_order_combo o
+    LEFT JOIN bgxt_patient_application a
+      ON CONVERT(o.his_order_no USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+         CONVERT(a.application_no USING utf8mb4) COLLATE utf8mb4_unicode_ci
+    JOIN bgxt_brxx b
+      ON CONVERT(b.bgbh USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+         CONVERT(o.his_order_no USING utf8mb4) COLLATE utf8mb4_unicode_ci
+    JOIN bgxt_his_xm h ON h.brxx_id = b.brxx_id
+      AND (o.lis_combo_id IS NULL OR h.zhid = o.lis_combo_id)
+      AND COALESCE(h.zfbz, 0) = 0
+    LEFT JOIN bgxt_sample_receive_record r ON r.id = (
+      SELECT MAX(r2.id)
+      FROM bgxt_sample_receive_record r2
+      WHERE r2.brxx_id = b.brxx_id
+    )
+    LEFT JOIN sys_kssz k ON CONVERT(b.ksdm USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+      CONVERT(k.ksdm USING utf8mb4) COLLATE utf8mb4_unicode_ci
+    LEFT JOIN sys_sbdjb s ON b.sb_djid = s.sb_djid
+    LEFT JOIN sys_bbzl_dict d ON b.bbzl = d.bm
+    WHERE CONVERT(o.his_order_item_no USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+          CONVERT(#{orderItemNo} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      AND COALESCE(r.canceled, 0) = 0
+      AND (
+        CONVERT(o.patient_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(#{patientId} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        OR CONVERT(b.brbh USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(#{patientId} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        OR CONVERT(a.outpatient_no USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(#{patientId} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        OR CONVERT(a.inpatient_no USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(#{patientId} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      )
+    ORDER BY b.brxx_id DESC
+    LIMIT 1
+  </select>
+
+  <select id="selectHisPublishedResults" resultType="java.util.Map">
+    SELECT
+      test_item_code AS code,
+      test_item_name AS name,
+      test_item_short_name AS shortName,
+      result_value AS result,
+      result_unit AS unit,
+      reference_range AS refRange,
+      abnormal_flag AS flag,
+      critical_flag AS critical,
+      item_order AS itemOrder,
+      test_time AS testTime
+    FROM v_lis_report_result
+    WHERE CONVERT(order_item_no USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+          CONVERT(#{orderItemNo} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      AND report_id = #{reportId}
+    ORDER BY item_order, test_item_code, report_id
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <select id="countHisPublishedResults" resultType="java.lang.Integer">
+    SELECT COUNT(*)
+    FROM v_lis_report_result
+    WHERE CONVERT(order_item_no USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+          CONVERT(#{orderItemNo} USING utf8mb4) COLLATE utf8mb4_unicode_ci
+      AND report_id = #{reportId}
+  </select>
+
+</mapper>

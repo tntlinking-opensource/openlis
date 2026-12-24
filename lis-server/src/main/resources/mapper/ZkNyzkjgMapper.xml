@@ -1,0 +1,267 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.ZkNyzkjgMapper">
+
+    <select id="findDailyResults" resultType="map">
+        SELECT j.id, j.zkxmid, j.yssj, j.yhsj, j.jssj, j.sybz, j.skbz, j.jssj as syrq,
+               x.zkpid, x.xmid as xmdm, z.zkpmc,
+               COALESCE(NULLIF(j.qc_level, ''), z.sp, x.bc, '') AS qc_level,
+               z.sb_djid, s.sbmc AS instrument_name, j.qc_batch, j.reagent_batch
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        LEFT JOIN sys_zkpd z ON x.zkpid = z.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = z.sb_djid
+        WHERE 1=1
+        <choose>
+            <when test="days != null and days > 0">
+                AND j.jssj >= DATE_SUB(CURDATE(), INTERVAL #{days} DAY)
+                <if test="zkpid != null">AND x.zkpid = #{zkpid}</if>
+            </when>
+            <otherwise>
+                AND DATE(j.jssj) = DATE(#{date})
+                <if test="zkpid != null">AND x.zkpid = #{zkpid}</if>
+            </otherwise>
+        </choose>
+        ORDER BY j.jssj DESC, j.id DESC
+    </select>
+
+    <insert id="insertResultWithDate">
+        INSERT INTO zk_nyzkjg (
+            zkxmid, yssj, yhsj, jssj, sybz, skbz,
+            lot_version_id, qc_batch, qc_level, reagent_batch,
+            target_bz_snapshot, target_bzc_snapshot, zkdz_snapshot, zkgz_snapshot
+        )
+        VALUES (
+            #{zkxmid}, #{yssj}, #{yhsj}, #{resultDate}, #{sybz}, #{skbz},
+            #{lotVersionId}, #{qcBatch}, #{qcLevel}, #{reagentBatch},
+            #{targetBzSnapshot}, #{targetBzcSnapshot}, #{zkdzSnapshot}, #{zkgzSnapshot}
+        )
+    </insert>
+
+    <insert id="insertResultWithCurdate">
+        INSERT INTO zk_nyzkjg (
+            zkxmid, yssj, yhsj, jssj, sybz, skbz,
+            lot_version_id, qc_batch, qc_level, reagent_batch,
+            target_bz_snapshot, target_bzc_snapshot, zkdz_snapshot, zkgz_snapshot
+        )
+        VALUES (
+            #{zkxmid}, #{yssj}, #{yhsj}, CURDATE(), #{sybz}, #{skbz},
+            #{lotVersionId}, #{qcBatch}, #{qcLevel}, #{reagentBatch},
+            #{targetBzSnapshot}, #{targetBzcSnapshot}, #{zkdzSnapshot}, #{zkgzSnapshot}
+        )
+    </insert>
+
+    <delete id="deleteResult">
+        DELETE FROM zk_nyzkjg WHERE id = #{id}
+    </delete>
+
+    <update id="updateResult">
+        UPDATE zk_nyzkjg
+        SET zkxmid = #{zkxmid},
+            yssj = #{yssj},
+            yhsj = #{yhsj},
+            jssj = #{resultDate},
+            sybz = #{sybz},
+            skbz = #{skbz},
+            lot_version_id = #{lotVersionId},
+            qc_batch = #{qcBatch},
+            qc_level = #{qcLevel},
+            reagent_batch = #{reagentBatch},
+            target_bz_snapshot = #{targetBzSnapshot},
+            target_bzc_snapshot = #{targetBzcSnapshot},
+            zkdz_snapshot = #{zkdzSnapshot},
+            zkgz_snapshot = #{zkgzSnapshot}
+        WHERE id = #{id}
+    </update>
+
+    <insert id="upsertGeneratedResult">
+        INSERT INTO zk_nyzkjg (
+            zkxmid, source_brxx_id, yssj, yhsj, jssj, syrq, sybz, skbz,
+            lot_version_id, qc_batch, qc_level, reagent_batch,
+            target_bz_snapshot, target_bzc_snapshot, zkdz_snapshot, zkgz_snapshot
+        )
+        VALUES (
+            #{zkxmid}, #{sourceBrxxId}, #{yssj}, #{yhsj}, #{resultDate}, #{resultDate}, #{sybz}, #{skbz},
+            #{lotVersionId}, #{qcBatch}, #{qcLevel}, #{reagentBatch},
+            #{targetBzSnapshot}, #{targetBzcSnapshot}, #{zkdzSnapshot}, #{zkgzSnapshot}
+        )
+        ON DUPLICATE KEY UPDATE
+            yssj = VALUES(yssj),
+            yhsj = VALUES(yhsj),
+            jssj = VALUES(jssj),
+            syrq = VALUES(syrq),
+            sybz = VALUES(sybz),
+            skbz = VALUES(skbz),
+            lot_version_id = VALUES(lot_version_id),
+            qc_batch = VALUES(qc_batch),
+            qc_level = VALUES(qc_level),
+            reagent_batch = VALUES(reagent_batch),
+            target_bz_snapshot = VALUES(target_bz_snapshot),
+            target_bzc_snapshot = VALUES(target_bzc_snapshot),
+            zkdz_snapshot = VALUES(zkdz_snapshot),
+            zkgz_snapshot = VALUES(zkgz_snapshot)
+    </insert>
+
+    <select id="findAnalysisData" resultType="map">
+        SELECT jg.id, jg.zkxmid, jg.yssj, jg.yhsj, jg.jssj, jg.sybz, jg.skbz, jg.jssj as syrq,
+               x.zkpid, z.zkpmc,
+               COALESCE(NULLIF(jg.qc_level, ''), z.sp, x.bc, '') AS qc_level,
+               z.sb_djid, s.sbmc AS instrument_name, jg.qc_batch, jg.reagent_batch,
+               COALESCE(NULLIF(jg.target_bz_snapshot, ''), x.bz) as target_bz,
+               COALESCE(NULLIF(jg.target_bzc_snapshot, ''), x.bzc) as target_bzc,
+               COALESCE(NULLIF(jg.zkdz_snapshot, ''), x.zkdz) as zkdz,
+               COALESCE(NULLIF(jg.zkgz_snapshot, ''), x.zkgz) as zkgz,
+               x.dx_lx, x.dx_fanwei, x.fhbz, jg.qc_batch, jg.reagent_batch
+        FROM zk_nyzkjg jg
+        LEFT JOIN zk_nyzkxm x ON jg.zkxmid = x.zkxmid
+        LEFT JOIN sys_zkpd z ON x.zkpid = z.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = z.sb_djid
+        WHERE 1=1
+        <if test="begDate != null and begDate != ''">
+            AND DATEDIFF(jg.jssj, #{begDate}) &gt;= 0
+        </if>
+        <if test="endDate != null and endDate != ''">
+            AND DATEDIFF(jg.jssj, #{endDate}) &lt;= 0
+        </if>
+        <if test="(begDate == null or begDate == '') and (endDate == null or endDate == '')">
+            AND jg.jssj &gt;= DATE_SUB(NOW(), INTERVAL #{days} DAY)
+        </if>
+        <if test="zkpid != null">AND x.zkpid = #{zkpid}</if>
+        <if test="zkxmid != null">AND jg.zkxmid = #{zkxmid}</if>
+        ORDER BY jg.jssj DESC
+    </select>
+
+    <select id="findQcData" resultType="map">
+        SELECT j.id, j.zkxmid, j.yssj, j.yhsj, j.jssj, j.sybz, j.skbz,
+               x.xmid as xmdm
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        WHERE 1=1
+        <if test="zkxmid != null">AND j.zkxmid = #{zkxmid}</if>
+        <if test="begDate != null and begDate != ''">
+            AND DATEDIFF(j.jssj, #{begDate}) &gt;= 0
+        </if>
+        <if test="endDate != null and endDate != ''">
+            AND DATEDIFF(j.jssj, #{endDate}) &lt;= 0
+        </if>
+        AND j.sybz = 1
+        ORDER BY j.jssj DESC
+    </select>
+
+    <select id="findRecentResults" resultType="map">
+        SELECT j.id, j.zkxmid, j.yssj, j.yhsj, j.jssj, j.sybz, j.skbz,
+               COALESCE(NULLIF(j.target_bz_snapshot, ''), x.bz) as target_bz,
+               COALESCE(NULLIF(j.target_bzc_snapshot, ''), x.bzc) as target_bzc,
+               COALESCE(NULLIF(j.zkdz_snapshot, ''), x.zkdz) as zkdz,
+               COALESCE(NULLIF(j.zkgz_snapshot, ''), x.zkgz) as zkgz,
+               x.dx_lx, x.dx_fanwei, j.qc_batch, j.reagent_batch
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        WHERE j.zkxmid = #{zkxmid}
+          AND j.sybz = 1
+        ORDER BY j.jssj DESC, j.id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectCvTrend" resultType="map">
+        SELECT DATE_FORMAT(j.jssj, '%Y-%m') as month,
+               COUNT(*) as cnt,
+               AVG(j.yhsj) as mean,
+               STDDEV(j.yhsj) as sd,
+               CASE WHEN AVG(j.yhsj) > 0 THEN ROUND(STDDEV(j.yhsj) / AVG(j.yhsj) * 100, 2) ELSE 0 END as cv
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        WHERE j.yhsj IS NOT NULL
+          AND j.sybz = 1
+        <if test="zkxmid != null">
+            AND j.zkxmid = #{zkxmid}
+        </if>
+        <if test="zkpid != null">
+            AND x.zkpid = #{zkpid}
+        </if>
+        <if test="begDate != null and begDate != ''">
+            AND j.jssj &gt;= #{begDate}
+        </if>
+        <if test="endDate != null and endDate != ''">
+            AND j.jssj &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        </if>
+        GROUP BY month
+        HAVING COUNT(*) &gt;= 2
+        ORDER BY month
+    </select>
+
+    <select id="selectZScoreData" resultType="map">
+        SELECT j.jssj as syrq, j.yhsj,
+               CASE
+                   WHEN COALESCE(NULLIF(j.target_bzc_snapshot, ''), x.bzc) IS NOT NULL
+                        AND COALESCE(NULLIF(j.target_bzc_snapshot, ''), x.bzc) != ''
+                        AND COALESCE(NULLIF(j.target_bzc_snapshot, ''), x.bzc) + 0 > 0
+                       THEN ROUND((j.yhsj - COALESCE(NULLIF(j.target_bz_snapshot, ''), x.bz) + 0)
+                           / (COALESCE(NULLIF(j.target_bzc_snapshot, ''), x.bzc) + 0), 4)
+                   ELSE ROUND((j.yhsj - sub.avg_val) / NULLIF(sub.sd_val, 0), 4)
+               END as zscore
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        LEFT JOIN (
+            SELECT zkxmid, AVG(yhsj) as avg_val, STDDEV(yhsj) as sd_val
+            FROM zk_nyzkjg
+            WHERE yhsj IS NOT NULL AND sybz = 1
+            GROUP BY zkxmid
+            HAVING COUNT(*) >= 2
+        ) sub ON j.zkxmid = sub.zkxmid
+        WHERE j.yhsj IS NOT NULL
+          AND j.sybz = 1
+        <if test="zkxmid != null">
+            AND j.zkxmid = #{zkxmid}
+        </if>
+        <if test="zkpid != null">
+            AND x.zkpid = #{zkpid}
+        </if>
+        <if test="begDate != null and begDate != ''">
+            AND j.jssj &gt;= #{begDate}
+        </if>
+        <if test="endDate != null and endDate != ''">
+            AND j.jssj &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        </if>
+        ORDER BY j.jssj
+    </select>
+
+    <select id="selectQcStats" resultType="map">
+        SELECT
+            COUNT(*) as total,
+            SUM(CASE WHEN j.sybz = 1 THEN 1 ELSE 0 END) as valid,
+            SUM(CASE WHEN j.sybz = 0 THEN 1 ELSE 0 END) as invalid,
+            ROUND(AVG(j.yhsj), 4) as mean_val,
+            ROUND(STDDEV(j.yhsj), 4) as sd_val,
+            CASE WHEN AVG(j.yhsj) > 0 THEN ROUND(STDDEV(j.yhsj) / AVG(j.yhsj) * 100, 2) ELSE 0 END as cv_val,
+            MIN(j.yhsj) as min_val,
+            MAX(j.yhsj) as max_val
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        WHERE j.yhsj IS NOT NULL
+        <if test="zkxmid != null">
+            AND j.zkxmid = #{zkxmid}
+        </if>
+        <if test="zkpid != null">
+            AND x.zkpid = #{zkpid}
+        </if>
+        <if test="begDate != null and begDate != ''">
+            AND j.jssj &gt;= #{begDate}
+        </if>
+        <if test="endDate != null and endDate != ''">
+            AND j.jssj &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        </if>
+    </select>
+
+    <select id="selectProductsWithData" resultType="map">
+        SELECT DISTINCT x.zkpid,
+               COALESCE(z.zwmc, z.zkpmc, CONCAT(COALESCE(z.sccj, ''), '质控品', x.zkpid)) as label,
+               z.ph
+        FROM zk_nyzkjg j
+        LEFT JOIN zk_nyzkxm x ON j.zkxmid = x.zkxmid
+        LEFT JOIN sys_zkpd z ON x.zkpid = z.zkpid
+        WHERE j.yhsj IS NOT NULL
+        ORDER BY x.zkpid
+    </select>
+
+</mapper>

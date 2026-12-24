@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.QcBottleItemMapper">
+
+    <select id="selectBottleItems" resultType="map">
+        SELECT bi.item_id, bi.bottle_id, bi.zkxmid, bi.target_bz, bi.target_bzc,
+               bi.zkdz, bi.zkgz, bi.batch_mean, bi.batch_sd, bi.remark,
+               x.xmid, COALESCE(mx.xmzwmc, j.xmzwmc, '') AS xmmc,
+               COALESCE(mx.xmdw, j.xmdw, '') AS xmdw
+        FROM qc_bottle_item bi
+        LEFT JOIN zk_nyzkxm x ON x.zkxmid = bi.zkxmid
+        LEFT JOIN bgxt_xmzh_mx mx ON CAST(x.xmid AS UNSIGNED) = mx.id
+        LEFT JOIN sys_jyxm_full j ON mx.xmid = j.xmid
+        WHERE bi.bottle_id = #{bottleId}
+        ORDER BY bi.item_id
+    </select>
+
+    <delete id="deleteByBottleId">
+        DELETE FROM qc_bottle_item WHERE bottle_id = #{bottleId}
+    </delete>
+</mapper>

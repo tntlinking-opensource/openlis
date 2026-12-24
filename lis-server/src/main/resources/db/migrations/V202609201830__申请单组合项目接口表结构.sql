@@ -1,0 +1,40 @@
+-- 组合项目单接口：数据源视图配置和 LIS 同步镜像表
+ALTER TABLE lis_interface_datasource
+    ADD COLUMN order_combo_view_name VARCHAR(150) DEFAULT 'V_HIS_COMBO_ORDER';
+
+CREATE TABLE IF NOT EXISTS lis_interface_order_combo (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    source_id BIGINT NOT NULL,
+    order_key VARCHAR(255) NOT NULL,
+    his_order_no VARCHAR(100) NOT NULL,
+    his_order_item_no VARCHAR(100),
+    his_combo_code VARCHAR(100) NOT NULL,
+    his_combo_name VARCHAR(255),
+    lis_combo_id INT,
+    lis_combo_name VARCHAR(255),
+    patient_id VARCHAR(100),
+    patient_name VARCHAR(150),
+    gender VARCHAR(20),
+    age VARCHAR(30),
+    age_unit VARCHAR(20),
+    visit_type VARCHAR(20),
+    visit_no VARCHAR(100),
+    outpatient_no VARCHAR(100),
+    inpatient_no VARCHAR(100),
+    bed_no VARCHAR(50),
+    dept_code VARCHAR(100),
+    dept_name VARCHAR(150),
+    doctor_code VARCHAR(100),
+    doctor_name VARCHAR(150),
+    specimen_type_code VARCHAR(50),
+    specimen_type VARCHAR(100),
+    container_type VARCHAR(100),
+    urgency TINYINT DEFAULT 0,
+    amount DECIMAL(12,2) DEFAULT 0,
+    application_time DATETIME,
+    source_status VARCHAR(50),
+    source_update_time DATETIME,
+    sync_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+    extra_json TEXT,
+    UNIQUE KEY uk_interface_order_combo (source_id, order_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

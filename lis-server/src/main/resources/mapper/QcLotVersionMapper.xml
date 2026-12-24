@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lis.mapper.QcLotVersionMapper">
+
+    <select id="selectActiveVersion" resultType="map">
+        SELECT v.lot_version_id, v.zkpid, v.sb_djid, v.zkxmid, v.qc_batch, v.qc_level,
+               v.reagent_id, v.reagent_batch, v.bottle_no, v.target_bz, v.target_bzc,
+               v.zkdz, v.zkgz, v.effective_from, v.effective_to, v.status, v.change_id,
+               v.bottle_id
+        FROM qc_lot_version v
+        WHERE v.zkxmid = #{zkxmid}
+          AND v.status = 'ACTIVE'
+          AND v.effective_from &lt;= NOW()
+        ORDER BY v.effective_from DESC, v.lot_version_id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectCurrentSnapshot" resultType="map">
+        SELECT x.zkxmid, x.zkpid, p.sb_djid, p.ph AS qc_batch,
+               p.sjid AS reagent_id, r.ph AS reagent_batch,
+               x.bz AS target_bz, x.bzc AS target_bzc, x.zkdz, x.zkgz,
+               x.bc AS qc_level
+        FROM zk_nyzkxm x
+        LEFT JOIN sys_zkpd p ON p.zkpid = x.zkpid
+        LEFT JOIN qc_reagent r ON r.sjid = p.sjid
+        WHERE x.zkxmid = #{zkxmid}
+    </select>
+
+    <select id="selectVersions" resultType="map">
+        SELECT v.lot_version_id, v.zkpid, v.sb_djid, v.zkxmid, v.qc_batch, v.qc_level,
+               v.reagent_id, v.reagent_batch, v.bottle_no, v.target_bz, v.target_bzc,
+               v.zkdz, v.zkgz, v.effective_from, v.effective_to, v.status, v.change_id,
+               v.bottle_id,
+               COALESCE(NULLIF(p.zwmc, ''), p.zkpmc, '') AS product_name,
+               s.sbmc AS instrument_name,
+               COALESCE(mx.xmzwmc, j.xmzwmc, '') AS xmmc,
+               r.sjmc AS reagent_name
+        FROM qc_lot_version v
+        LEFT JOIN sys_zkpd p ON p.zkpid = v.zkpid
+        LEFT JOIN sys_sbdjb s ON s.sb_djid = v.sb_djid
+        LEFT JOIN zk_nyzkxm x ON x.zkxmid = v.zkxmid
+        LEFT JOIN bgxt_xmzh_mx mx ON CAST(x.xmid AS UNSIGNED) = mx.id
+        LEFT JOIN sys_jyxm_full j ON mx.xmid = j.xmid
+        LEFT JOIN qc_reagent r ON r.sjid = v.reagent_id
+        WHERE 1 = 1
+        <if test="zkpid != null">AND v.zkpid = #{zkpid}</if>
+        <if test="zkxmid != null">AND v.zkxmid = #{zkxmid}</if>
+        <if test="status != null and status != ''">AND v.status = #{status}</if>
+        ORDER BY v.effective_from DESC, v.lot_version_id DESC
+        LIMIT 1000
+    </select>
+
+    <update id="closeActiveVersion">
+        UPDATE qc_lot_version
+        SET status = 'CLOSED', effective_to = NOW(), update_time = NOW()
+        WHERE zkxmid = #{zkxmid}
+          AND status = 'ACTIVE'
+    </update>
+</mapper>
